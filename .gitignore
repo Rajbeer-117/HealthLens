@@ -6,3 +6,10 @@ logs/
 local_uploads/
 .pytest_cache/
 patient_data.zip
+
+htmlcov/
+.coverage
+.pytest_cache/
+__pycache__/
+*.pyc
+users.sqlite3
