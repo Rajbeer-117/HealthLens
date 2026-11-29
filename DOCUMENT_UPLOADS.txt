@@ -96,3 +96,13 @@ OPTIONAL: READING PHOTOS (OCR)
 LIMITS (next steps)
   Scanned PDFs without selectable text need OCR (stored only for now). Report layouts that put the test
   name and its value on different lines may be missed. Free-text clinical notes are stored, not interpreted.
+
+
+UPDATED OCR + IDENTITY BEHAVIOUR
+- Tesseract OCR is used for PNG/JPG photos and scanned PDFs (the latter uses PyMuPDF rendering).
+- Standalone OCR labels `Name:`, `ID:`, `Sex:` and `DOB:` are recognized.
+- Patient accounts reject a document that contains a Patient ID different from the ID already linked to the record, even if name/DOB appears similar.
+- Documents containing multiple distinct Patient IDs are rejected before storage/analysis.
+- DOB is not used as a lab or report date. When no test date is available, the result remains extracted with an unknown date.
+- Text-based BP logs, fitness summaries and period-cycle logs have additional parsers.
+- The View action on an individual analysed document shows an extraction-review table with all rows extracted from that report.

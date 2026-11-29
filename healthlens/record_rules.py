@@ -6,7 +6,7 @@ Every decision is made here, from the documents themselves; the patient is never
                 document date, or period data for a male record), and a document with a Patient ID the record has not
                 seen unless the same name or date of birth shows it is the same person (labs issue their own IDs).
   * Accept      everything else: no Patient ID, a known Patient ID, the first document, old reports, partly
-                overlapping reports.
+                overlapping reports. A different Patient ID is rejected even if name/DOB appear to match.
   * Leave out   single readings that are impossible (glucose 9000 mg/dL, a reading dated in the future); the rest of
                 the document is kept.
 Pure functions only (no database, no Flask), so each rule can be tested on its own.
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
@@ -38,6 +38,25 @@ def _today():
     return pd.Timestamp(date.today())
 
 
+def _future_date_mask(values, future):
+    parsed = to_datetime(values)
+    raw = pd.Series(values, index=getattr(values, 'index', None))
+    mask = (parsed > future).fillna(False)
+    # pandas timestamps stop at 2262; compare ISO dates as strings first (lexical order is chronological).
+    iso = raw.astype(str).str.fullmatch(r'\\d{4}-\\d{2}-\\d{2}')
+    mask = mask | (iso & raw.astype(str).gt(date.today().isoformat()))
+    # Fall back only for distinct, non-ISO values pandas could not parse.
+    unresolved = parsed.isna() & ~iso
+    for value in raw.loc[unresolved].dropna().unique():
+        try:
+            is_future = datetime.fromisoformat(str(value).strip()).date() > date.today()
+            if is_future:
+                mask |= raw.eq(value)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return mask.fillna(False)
+
+
 def drop_implausible(sheets: dict[str, pd.DataFrame]) -> int:
     """Remove impossible readings and readings dated in the future, in place. Returns how many were left out."""
     dropped = 0
@@ -58,7 +77,7 @@ def drop_implausible(sheets: dict[str, pd.DataFrame]) -> int:
             values = pd.to_numeric(frame['Result'], errors='coerce')
             bad = rows & values.notna() & ((values < low) | (values > high))
             if date_col in frame.columns:
-                bad |= rows & (to_datetime(frame[date_col]) > future)
+                bad |= rows & _future_date_mask(frame[date_col], future)
             if bad.any():
                 dropped += int(bad.sum())
                 sheets[sheet] = frame = frame[~bad].reset_index(drop=True)
@@ -68,7 +87,7 @@ def drop_implausible(sheets: dict[str, pd.DataFrame]) -> int:
             values = pd.to_numeric(frame[col], errors='coerce')
             bad = values.notna() & ((values < low) | (values > high))
             if date_col in frame.columns:
-                bad |= values.notna() & (to_datetime(frame[date_col]) > future)
+                bad |= values.notna() & _future_date_mask(frame[date_col], future)
             if bad.any():
                 dropped += int(bad.sum())
                 frame = frame.copy()
@@ -83,7 +102,7 @@ def observations_of(sheets: dict[str, pd.DataFrame]) -> list[dict]:
     out = []
     for key, s in rec.series.items():
         for d, v in zip(s.dates, s.values):
-            out.append({'measure': key, 'value': float(v), 'unit': s.unit, 'measured_at': d.strftime('%Y-%m-%d'),
+            out.append({'measure': key, 'value': float(v), 'unit': s.unit, 'measured_at': None if pd.isna(d) else d.strftime('%Y-%m-%d'),
                         'ref_low': s.ref_low, 'ref_high': s.ref_high})
     return out
 
@@ -196,9 +215,7 @@ def judge(doc: DocFacts, known: dict[str, Known], identifiers: set[str], name: s
         if expected is not None and abs(doc.age - expected) > AGE_TOLERANCE:
             return reject(f'{name} lists age {doc.age}, but the date of birth {where(dob)} ({dob.value}) gives {expected}.')
     if doc.patient_id and identifiers and doc.patient_id not in identifiers:
-        same_person = bool((doc.birth_date and dob and doc.birth_date == dob.value)
-                           or (doc.name and person and same_name(doc.name, person.value)))
-        if not same_person:              # a new ID is accepted only when the name or date of birth shows the same person
-            return reject(f'{name} shows Patient ID {doc.patient_id}, but your record has {", ".join(sorted(identifiers))} '
-                          'and the document does not show the same name or date of birth.')
+        # Strict identity gate: a different printed patient ID is a hard mismatch.
+        # Similar names/DOB do not override a conflicting ID because the document may belong to another patient.
+        return reject(f'{name} shows Patient ID {doc.patient_id}, but your record has {", ".join(sorted(identifiers))}.')
     return Verdict('accept')

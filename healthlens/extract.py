@@ -17,10 +17,12 @@ Nothing here diagnoses anything: it only copies values that are written in the d
 from __future__ import annotations
 
 import io
+import csv
 import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -43,7 +45,8 @@ SHEET_COLUMNS = {
     'Medication Adherence': ['Month', 'Medication ID', 'Estimated Adherence %', 'Approx Missed Doses', 'Source'],
     'Women Health': ['Cycle', 'Start Date', 'Cycle Length', 'Bleeding Days', 'Symptoms', 'Severity'],
 }
-READING_SHEETS = ('Lab Results', 'Vitals Daily', 'Wearable Daily', 'Women Health', 'Habits Weekly', 'Symptoms Timeline')
+READING_SHEETS = ('Lab Results', 'Vitals Daily', 'Wearable Daily', 'Women Health', 'Habits Weekly', 'Symptoms Timeline',
+                  'Medical History', 'Medication History', 'Encounters & Notes', 'Medication Adherence')
 
 # ---------------------------------------------------------------- lab tests: names, units, conversions
 # canonical name, dataset unit, name variants (longest are tried first, so "hemoglobin a1c" wins over "hemoglobin")
@@ -195,10 +198,26 @@ class Extraction:
     kind: str = 'other'                                # workbook | table | report | image | other
     note: str = ''                                     # what was found, shown on the Documents page
     converted: int = 0                                 # values converted from other units
+    identity_conflict: str = ''                         # multiple distinct patient IDs in one file
 
     @property
     def readings(self) -> int:
-        return int(sum(len(df) for name, df in self.sheets.items() if name in READING_SHEETS and df is not None))
+        # Only dated measurements can enter a patient's time-series record. Undated rows remain
+        # visible in the extracted workbook for review, but the upload is stored as a document only.
+        total = 0
+        dated_measurement_sheets = ('Lab Results', 'Vitals Daily', 'Wearable Daily', 'Women Health', 'Habits Weekly')
+        for name, frame in self.sheets.items():
+            if name not in READING_SHEETS or frame is None or frame.empty:
+                continue
+            if name in dated_measurement_sheets:
+                date_col = 'Start Date' if name == 'Women Health' else 'Date'
+                if date_col in frame.columns:
+                    total += int(pd.to_datetime(frame[date_col], errors='coerce').notna().sum())
+            else:
+                # Context records (medications, history, symptoms, adherence, notes) are useful
+                # without a measurement date and still establish a patient record.
+                total += len(frame)
+        return total
 
     @property
     def patient_id(self) -> str:
@@ -257,49 +276,106 @@ def _lab_table(df) -> pd.DataFrame | None:
     out = pd.DataFrame(rows, columns=SHEET_COLUMNS['Lab Results'])
     if len(out):
         out['Date'] = _dates(out['Date'])
-        out = out[out['Date'].notna()]
     out.attrs['converted'] = converted
     return out
 
 
 _VITALS = {'Systolic BP': ('systolic', 'sys', 'sbp', 'systolic bp', 'systolic mmhg'),
            'Diastolic BP': ('diastolic', 'dia', 'dbp', 'diastolic bp', 'diastolic mmhg'),
-           'Resting HR': ('resting hr', 'pulse', 'heart rate', 'hr', 'resting heart rate', 'pulse bpm'),
-           'Weight kg': ('weight kg', 'weight', 'body weight'),
+           'Resting HR': ('resting hr', 'pulse', 'heart rate', 'hr', 'resting heart rate', 'pulse bpm', 'resting pulse', 'average heart rate', 'rhr'),
+           'Weight kg': ('weight kg', 'weight', 'body weight', 'weight in kg', 'body mass'),
            'BMI': ('bmi', 'body mass index'),
-           'SpO2 %': ('spo2 %', 'spo2', 'oxygen saturation', 'o2 sat'),
-           'Temp C': ('temp c', 'temperature', 'temp', 'body temperature'),
+           'SpO2 %': ('spo2 %', 'spo2', 'oxygen saturation', 'o2 sat', 'blood oxygen', 'oxygen'),
+           'Temp C': ('temp c', 'temperature', 'temp', 'body temperature', 'body temp'),
            'Respiratory Rate': ('respiratory rate', 'resp rate', 'breaths per minute')}
-_WEARABLE = {'Steps': ('steps', 'step count', 'daily steps'),
-             'Sleep Hours': ('sleep hours', 'sleep', 'hours asleep', 'sleep duration', 'time asleep'),
-             'Active Minutes': ('active minutes', 'activity minutes', 'exercise minutes', 'active min', 'move minutes'),
-             'Resting HR': ('resting hr', 'resting heart rate', 'resting heart rate bpm'),
-             'HRV ms': ('hrv ms', 'hrv', 'heart rate variability'),
-             'Calories kcal': ('calories kcal', 'calories', 'active calories', 'energy burned'),
-             'Sedentary Hours': ('sedentary hours', 'sedentary'),
-             'Stress Score 1-10': ('stress score 1 10', 'stress score', 'stress')}
+_WEARABLE = {'Steps': ('steps', 'step count', 'daily steps', 'total steps', 'steps per day'),
+             'Sleep Hours': ('sleep hours', 'sleep', 'hours asleep', 'sleep duration', 'time asleep', 'sleep time', 'sleep minutes', 'sleep min'),
+             'Active Minutes': ('active minutes', 'activity minutes', 'exercise minutes', 'active min', 'move minutes', 'active time'),
+             'Resting HR': ('resting hr', 'resting heart rate', 'resting heart rate bpm', 'resting pulse', 'average heart rate', 'rhr'),
+             'HRV ms': ('hrv ms', 'hrv', 'heart rate variability', 'rmssd'),
+             'Calories kcal': ('calories kcal', 'calories', 'active calories', 'energy burned', 'calories burned'),
+             'Sedentary Hours': ('sedentary hours', 'sedentary', 'sedentary time'),
+             'Stress Score 1-10': ('stress score 1 10', 'stress score', 'stress', 'stress level')}
+
+_ADDITIVE_WEARABLE = {'Steps', 'Active Minutes', 'Calories kcal'}
+
+def _measure_for_label(label, mapping):
+    key = _norm(label)
+    for target, aliases in mapping.items():
+        for alias in aliases:
+            a = _norm(alias)
+            if key == a or key.startswith(a + ' ') or key.endswith(' ' + a) or (' ' + a + ' ') in (' ' + key + ' '):
+                return target
+    return None
+
 
 
 def _measure_table(df, mapping, sheet) -> pd.DataFrame | None:
-    date_c = _find(df.columns, 'date', 'day', 'measurement date', 'date time', 'datetime', 'time')
+    date_c = _find(df.columns, 'date', 'day', 'measurement date', 'date time', 'datetime', 'timestamp', 'recorded date', exclude=('birth', 'dob'))
     if not date_c:
         return None
     out = pd.DataFrame({'Date': _dates(df[date_c])})
     found = 0
+    metric_c = _find(df.columns, 'metric', 'measure', 'measurement', 'signal', 'reading type', 'parameter', 'type')
+    value_c = _find(df.columns, 'value', 'reading', 'result', 'measurement value')
+    unit_c = _find(df.columns, 'unit', 'units', 'uom')
+    if metric_c is not None and value_c is not None:
+        # Long-form export: one row per measurement (Date, Metric, Value, Unit).
+        parsed = []
+        for _, row in df.iterrows():
+            target = _measure_for_label(row[metric_c], mapping)
+            if target is None:
+                continue
+            value = pd.to_numeric(str(row[value_c]).replace(',', '').strip(), errors='coerce')
+            if pd.isna(value):
+                continue
+            unit = '' if unit_c is None or pd.isna(row[unit_c]) else str(row[unit_c]).strip()
+            label_unit = str(row[metric_c])
+            if not unit:
+                m = re.search(r'[\[(]([^)\]]+)[)\]]', label_unit)
+                unit = m.group(1).strip() if m else ''
+            if target == 'Weight kg' and re.search(r'\b(lb|lbs|pound)\b', unit.lower()):
+                value = float(value) / 2.2046
+            if target == 'Temp C' and re.search(r'\b(f|fahrenheit)\b', unit.lower()):
+                value = (float(value) - 32) / 1.8
+            if target == 'Sleep Hours' and re.search(r'\b(min|mins|minutes)\b', unit.lower()):
+                value = float(value) / 60
+            if target == 'Sedentary Hours' and re.search(r'\b(min|mins|minutes)\b', unit.lower()):
+                value = float(value) / 60
+            if target == 'Active Minutes' and re.search(r'\b(h|hr|hrs|hour|hours)\b', unit.lower()):
+                value = float(value) * 60
+            parsed.append((row[date_c], target, float(value)))
+        if parsed:
+            long = pd.DataFrame(parsed, columns=['Date', 'Metric', 'Value'])
+            long['Date'] = _dates(long['Date'])
+            long = long.dropna(subset=['Date'])
+            out = pd.DataFrame({'Date': long['Date'].drop_duplicates().sort_values().reset_index(drop=True)})
+            for target in mapping:
+                subset = long[long['Metric'] == target]
+                if len(subset):
+                    agg = 'sum' if target in _ADDITIVE_WEARABLE and sheet == 'Wearable Daily' else 'mean'
+                    vals = subset.groupby(subset['Date'].dt.normalize())['Value'].agg(agg).round(2)
+                    out[target] = out['Date'].dt.normalize().map(vals)
+                    found += 1
+    # Wide-form export: one column per metric.
     for target, names in mapping.items():
-        col = _find([c for c in df.columns if c != date_c], *names)
-        if col is not None:
+        col = _find([c for c in df.columns if c != date_c and c != metric_c and c != value_c], *names)
+        if col is not None and target not in out.columns:
             vals = pd.to_numeric(df[col].astype(str).str.replace(',', '').str.extract(r'(-?\d+(?:\.\d+)?)')[0], errors='coerce')
-            if target == 'Weight kg' and re.search(r'\blbs?\b', str(col).lower()):
+            if target == 'Weight kg' and re.search(r'\b(lbs?|pounds?)\b', str(col).lower()):
                 vals = (vals / 2.2046).round(1)
             if target == 'Temp C' and re.search(r'\b(f|fahrenheit)\b', str(col).lower()):
                 vals = ((vals - 32) / 1.8).round(1)
-            if target == 'Sleep Hours' and re.search(r'\bmin', str(col).lower()):
+            if target == 'Sleep Hours' and re.search(r'\b(min|mins|minutes)\b', str(col).lower()):
                 vals = (vals / 60).round(2)
+            if target == 'Sedentary Hours' and re.search(r'\b(min|mins|minutes)\b', str(col).lower()):
+                vals = (vals / 60).round(2)
+            if target == 'Active Minutes' and re.search(r'\b(h|hr|hrs|hour|hours)\b', str(col).lower()):
+                vals = (vals * 60).round(2)
             out[target] = vals
             found += 1
-    if sheet == 'Vitals Daily' and 'Systolic BP' not in out:     # "Blood pressure: 128/82" in one column
-        bp = _find(df.columns, 'blood pressure', 'bp')
+    if sheet == 'Vitals Daily' and 'Systolic BP' not in out:
+        bp = _find(df.columns, 'blood pressure', 'bp', 'blood pressure reading')
         if bp is not None:
             parts = df[bp].astype(str).str.extract(r'(\d{2,3})\s*/\s*(\d{2,3})')
             out['Systolic BP'] = pd.to_numeric(parts[0], errors='coerce')
@@ -310,8 +386,12 @@ def _measure_table(df, mapping, sheet) -> pd.DataFrame | None:
     out = out[out['Date'].notna()]
     values = [c for c in out.columns if c != 'Date']
     out = out[out[values].notna().any(axis=1)]
-    if len(out) and out['Date'].duplicated().any():              # several readings a day -> the day's average
-        out = out.groupby(out['Date'].dt.normalize(), as_index=False)[values].mean().round(1)
+    if len(out) and out['Date'].duplicated().any():
+        # Daily totals are summed; instantaneous measures are averaged.
+        out = out.copy()
+        out['Date'] = out['Date'].dt.normalize()
+        agg = {c: ('sum' if c in _ADDITIVE_WEARABLE and sheet == 'Wearable Daily' else 'mean') for c in values}
+        out = out.groupby('Date', as_index=False)[values].agg(agg).round(2)
     return out.reindex(columns=[c for c in SHEET_COLUMNS[sheet] if c in out.columns or c == 'Date'])
 
 
@@ -344,37 +424,94 @@ def _medications_table(df):
     med = _find(df.columns, 'medication', 'drug', 'medicine')
     if not med or _find(df.columns, 'estimated adherence %', 'adherence'):
         return None
-    out = pd.DataFrame({'Medication ID': [f'MED-{i + 1:02d}' for i in range(len(df))], 'Medication': df[med]})
+    out = pd.DataFrame({'Medication': df[med]})
     for col in SHEET_COLUMNS['Medication History'][2:]:
         c = _find(df.columns, col)
         out[col] = _dates(df[c]) if c and 'Date' in col else (df[c] if c else None)
-    return out[out['Medication'].notna()]
+
+    # Some report tables are flattened/misaligned by OCR or DOCX table extraction. Do not
+    # turn headers, section labels or vital-sign fragments into medication records.
+    header_or_noise = {
+        'medication', 'medications', 'medicine', 'medicines', 'drug', 'drugs', 'treatment',
+        'vitals', 'date blood pressure pulse weight', 'blood pressure', 'pulse', 'weight',
+        'medication history', 'current medications', 'medication list', 'name', 'drug name',
+    }
+    def valid_medication(value):
+        if pd.isna(value): return False
+        name = str(value).strip()
+        norm = _norm(name)
+        if not norm or norm in header_or_noise or norm in {_norm(x) for x in header_or_noise}: return False
+        # Reject numeric fragments and common vital-sign row fragments such as '/76 70 64.0 kg'.
+        if not re.search(r'[A-Za-z]{2,}', name): return False
+        if re.match(r'^/?\d{2,3}\s', name): return False
+        if any(term in norm for term in ('blood pressure', 'systolic', 'diastolic', 'pulse', 'weight', 'vitals')): return False
+        if norm.startswith(('date ', 'medication id ', 'dose ', 'frequency ', 'route ')): return False
+        return True
+    out = out[out['Medication'].map(valid_medication)].copy()
+    if out.empty: return None
+    out.insert(0, 'Medication ID', [f'MED-{i + 1:02d}' for i in range(len(out))])
+    return out.reindex(columns=SHEET_COLUMNS['Medication History'])
 
 
-def table_to_sheet(df: pd.DataFrame, hint: str = '') -> tuple[str, pd.DataFrame] | None:
-    """Recognise what a table holds from its columns and return it in the standard format."""
-    df = df.dropna(how='all').dropna(axis=1, how='all')
-    if df.empty:
+def _long_lab_table(df):
+    test = _find(df.columns, 'metric', 'measure', 'test name', 'test', 'analyte', 'parameter', 'investigation')
+    value = _find(df.columns, 'value', 'reading', 'result', 'result value')
+    date_c = _find(df.columns, 'date', 'collection date', 'collected', 'date collected', 'test date', 'specimen date', 'timestamp', exclude=('birth', 'dob'))
+    if not (test and value and date_c):
         return None
+    unit = _find(df.columns, 'unit', 'units', 'uom')
+    ref = _find(df.columns, 'reference range', 'reference', 'ref range', 'normal range', 'range', 'reference interval')
+    rows, converted = [], 0
+    for _, r in df.iterrows():
+        canon = canonical_test(r[test])
+        raw = pd.to_numeric(str(r[value]).replace(',', '').strip().lstrip('<>≤≥ '), errors='coerce') if not pd.isna(r[value]) else np.nan
+        if not canon or pd.isna(raw): continue
+        u = '' if unit is None or pd.isna(r[unit]) else str(r[unit]).strip()
+        v, u2, did = convert(canon, float(raw), u)
+        if not plausible(canon, v, u): continue
+        converted += did
+        rr = '' if ref is None or pd.isna(r[ref]) else convert_range(canon, r[ref], u)
+        rows.append({'Date': r[date_c], 'Test Name': canon, 'Result': v, 'Unit': u2, 'Reference Range': rr})
+    out = pd.DataFrame(rows, columns=SHEET_COLUMNS['Lab Results'])
+    if len(out): out['Date'] = _dates(out['Date'])
+    out.attrs['converted'] = converted
+    return out if len(out) else None
+
+
+def table_to_sheets(df: pd.DataFrame, hint: str = '') -> dict[str, pd.DataFrame]:
+    """Recognise one or more data types in a table and normalise them to standard sheets."""
+    df = df.dropna(how='all').dropna(axis=1, how='all').copy()
+    if df.empty:
+        return {}
     df.columns = [str(c).strip() for c in df.columns]
-    lab = _lab_table(df)
-    if lab is not None and len(lab):
-        return 'Lab Results', lab
-    headers = ' '.join(_norm(c) for c in df.columns)
-    if re.search(r'\bsteps?\b|\bsleep\b|\bhrv\b|active minutes|calories', headers):
-        t = _measure_table(df, _WEARABLE, 'Wearable Daily')
-        if t is not None and len(t):
-            return 'Wearable Daily', t
-    if re.search(r'systolic|diastolic|blood pressure|\bbp\b|pulse|heart rate|weight|\bbmi\b|spo2|temp', headers):
-        t = _measure_table(df, _VITALS, 'Vitals Daily')
-        if t is not None and len(t):
-            return 'Vitals Daily', t
+    out = {}
+    long_lab = _long_lab_table(df)
+    if long_lab is not None:
+        out['Lab Results'] = long_lab
+    else:
+        lab = _lab_table(df)
+        if lab is not None and len(lab): out['Lab Results'] = lab
+    # Parse wide or long daily tables independently: a long table can contain both vitals and wearable rows.
+    wear = _measure_table(df, _WEARABLE, 'Wearable Daily')
+    if wear is not None and len(wear): out['Wearable Daily'] = wear
+    vit = _measure_table(df, _VITALS, 'Vitals Daily')
+    if vit is not None and len(vit):
+        vit_cols = [c for c in vit.columns if c != 'Date']
+        wear_cols = [c for c in wear.columns if c != 'Date'] if wear is not None else []
+        # A wearable's resting HR is not a separate vital-sign log unless the table also has other vitals.
+        if vit_cols == ['Resting HR'] and 'Resting HR' in wear_cols:
+            vit = None
+        if vit is not None: out['Vitals Daily'] = vit
     for builder, sheet in ((_cycles_table, 'Women Health'), (_symptoms_table, 'Symptoms Timeline'),
                            (_medications_table, 'Medication History')):
         t = builder(df)
-        if t is not None and len(t):
-            return sheet, t
-    return None
+        if t is not None and len(t): out[sheet] = t
+    return out
+
+def table_to_sheet(df: pd.DataFrame, hint: str = '') -> tuple[str, pd.DataFrame] | None:
+    """Compatibility wrapper returning the first recognised sheet from table_to_sheets."""
+    found = table_to_sheets(df, hint)
+    return next(iter(found.items())) if found else None
 
 
 def _standard_sheet_name(name: str) -> str | None:
@@ -395,24 +532,80 @@ def _profile_from_table(df) -> pd.DataFrame | None:
     return None
 
 
+def _header_score(values):
+    vals = [_norm(v) for v in values if not pd.isna(v)]
+    score = 0
+    joined = ' '.join(vals)
+    if any(v in joined for v in ('date', 'day', 'timestamp')): score += 2
+    if any(v in joined for v in ('test', 'analyte', 'parameter', 'result', 'value', 'metric', 'measure')): score += 2
+    if any(any(_norm(a) in v for v in vals) for a in ('systolic', 'diastolic', 'blood pressure', 'bp', 'steps', 'sleep', 'pulse', 'heart rate', 'weight', 'bmi', 'spo2', 'temperature', 'cycle length', 'period start', 'medication', 'medicine', 'drug', 'diagnosis', 'condition', 'symptom', 'finding')): score += 2
+    if any(v in joined for v in ('patient id', 'patient name', 'name')): score += 1
+    return score
+
+def _header_row(raw_df, limit=12):
+    best, best_score = 0, 0
+    for i in range(min(limit, len(raw_df))):
+        score = _header_score(raw_df.iloc[i].tolist())
+        if score > best_score:
+            best, best_score = i, score
+    return best if best_score >= 3 else 0
+
+def _normalise_table_headers(df):
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    return df
+
+
 def read_workbook(raw: bytes) -> Extraction:
-    book = pd.read_excel(io.BytesIO(raw), sheet_name=None, engine='openpyxl')
+    raw_book = pd.read_excel(io.BytesIO(raw), sheet_name=None, header=None, engine='openpyxl')
+    book = {}
+    for sheet_name, raw_df in raw_book.items():
+        if raw_df.empty:
+            book[sheet_name] = pd.DataFrame()
+            continue
+        header_i = _header_row(raw_df)
+        frame = raw_df.iloc[header_i + 1:].copy()
+        frame.columns = raw_df.iloc[header_i].tolist()
+        frame = _normalise_table_headers(frame)
+        book[sheet_name] = frame
     ex = Extraction(kind='workbook')
+    workbook_ids = set()
     for name, df in book.items():
+        id_col = _find(df.columns, 'patient id', 'patient identifier', 'patient number')
+        if id_col is not None:
+            workbook_ids.update(str(v).strip() for v in df[id_col].dropna() if str(v).strip())
         std = _standard_sheet_name(name)
         if std == 'Patient Profile':
             prof = _profile_from_table(df)
             if prof is not None:
                 ex.sheets['Patient Profile'] = prof
+                profile_ids = {str(v).strip() for f, v in zip(prof['Field'], prof['Value'])
+                               if str(f).strip().casefold() == 'patient id' and str(v).strip()}
+                if len(profile_ids) > 1:
+                    ex.identity_conflict = 'The workbook Patient Profile contains multiple distinct Patient IDs: ' + ', '.join(sorted(profile_ids))
             continue
         if std and set(SHEET_COLUMNS[std]) <= set(map(str, df.columns)):
             ex.sheets[std] = df                           # already in the standard format: kept exactly as written
             continue
-        found = table_to_sheet(df, name)
+        found = table_to_sheets(df, name)
         if found:
-            sheet, table = found
-            ex.converted += table.attrs.get('converted', 0)
-            ex.sheets[sheet] = pd.concat([ex.sheets[sheet], table], ignore_index=True) if sheet in ex.sheets else table
+            for sheet, table in found.items():
+                ex.converted += table.attrs.get('converted', 0)
+                ex.sheets[sheet] = pd.concat([ex.sheets[sheet], table], ignore_index=True) if sheet in ex.sheets else table
+    if len(workbook_ids) > 1:
+        ex.identity_conflict = 'The workbook contains multiple distinct Patient IDs: ' + ', '.join(sorted(workbook_ids))
+    elif len(workbook_ids) == 1:
+        pid = next(iter(workbook_ids))
+        profile = ex.sheets.get('Patient Profile')
+        if profile is None:
+            ex.sheets['Patient Profile'] = pd.DataFrame([('Patient ID', pid)], columns=['Field', 'Value'])
+        else:
+            existing = {str(v).strip() for f, v in zip(profile['Field'], profile['Value'])
+                        if str(f).strip().casefold() == 'patient id' and str(v).strip()}
+            if existing and existing != {pid}:
+                ex.identity_conflict = 'The workbook contains conflicting Patient IDs: ' + ', '.join(sorted(existing | {pid}))
+            elif not existing:
+                ex.sheets['Patient Profile'] = pd.concat([profile, pd.DataFrame([('Patient ID', pid)], columns=['Field', 'Value'])], ignore_index=True)
     return ex
 
 
@@ -425,7 +618,23 @@ def read_csv(raw: bytes) -> Extraction:
         except UnicodeDecodeError:
             continue
     try:
-        df = pd.read_csv(io.StringIO(text or ''), sep=None, engine='python')
+        sample = (text or '')[:4096]
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=',;\t|')
+            delimiter = dialect.delimiter
+        except csv.Error:
+            delimiter = ','
+        parsed_rows = list(csv.reader(io.StringIO(text or ''), delimiter=delimiter))
+        # Health exports often begin with metadata lines (2 columns) before a 5-column data header.
+        # Pad ragged rows rather than letting pandas reject the entire file.
+        width = max((len(row) for row in parsed_rows), default=0)
+        if not width:
+            return Extraction(kind='table', note='The CSV file is empty.')
+        raw_df = pd.DataFrame([row + [''] * (width - len(row)) for row in parsed_rows])
+        header_i = _header_row(raw_df)
+        df = raw_df.iloc[header_i + 1:].copy()
+        df.columns = raw_df.iloc[header_i].tolist()
+        df = _normalise_table_headers(df)
     except Exception:
         return Extraction(kind='table', note='The CSV file could not be read as a table.')
     ex = Extraction(kind='table')
@@ -438,15 +647,17 @@ def read_csv(raw: bytes) -> Extraction:
         ids = {str(v).strip() for v in df[who].dropna() if str(v).strip()}
         if len(ids) == 1:
             ex.sheets['Patient Profile'] = pd.DataFrame([('Patient ID', ids.pop())], columns=['Field', 'Value'])
+        elif len(ids) > 1:
+            ex.identity_conflict = 'The file contains multiple distinct Patient IDs: ' + ', '.join(sorted(ids))
         df = df.drop(columns=[who])
     if len(names) == 1:
         row = pd.DataFrame([('Name', names.pop())], columns=['Field', 'Value'])
         prof = ex.sheets.get('Patient Profile')
         ex.sheets['Patient Profile'] = row if prof is None else pd.concat([prof, row], ignore_index=True)
-    found = table_to_sheet(df)
+    found = table_to_sheets(df)
     if found:
-        ex.sheets[found[0]] = found[1]
-        ex.converted = found[1].attrs.get('converted', 0)
+        ex.sheets.update(found)
+        ex.converted = sum(table.attrs.get('converted', 0) for table in found.values())
     return ex
 
 
@@ -474,11 +685,18 @@ def parse_date(text: str):
 
 
 def _report_date(text: str):
-    for m in _REPORT_DATE.finditer(text):
+    # Prefer explicit measurement/report dates. Never interpret DOB/birth-date as a test date.
+    explicit = re.compile(r'(?:collected|collection date|date collected|specimen collected|sample date|date of collection|'
+                         r'test date|date of service|visit date|report date|date reported|reported on)\s*(?:on)?\s*[:\-]?\s*' + _DATE, re.I)
+    for m in explicit.finditer(text):
         d = parse_date(m.group(1))
-        if d is not None and d.year > 1990 and d <= pd.Timestamp.now() + pd.Timedelta(days=1):
+        if d is not None and 1990 < d.year and d <= pd.Timestamp.now() + pd.Timedelta(days=1):
             return d
-    for m in re.finditer(_DATE, text, re.I):                     # any date in the document
+    # Fallback only to unlabelled dates that are not on a DOB/birth-date line.
+    for m in re.finditer(_DATE, text, re.I):
+        context = text[max(0, m.start()-35):m.start()].lower()
+        if re.search(r'(?:dob|date\s+of\s+birth|birth\s+date)\s*[:\-]?\s*$', context):
+            continue
         d = parse_date(m.group(1))
         if d is not None and 2000 < d.year and d <= pd.Timestamp.now() + pd.Timedelta(days=1):
             return d
@@ -502,7 +720,7 @@ def _profile_from_text(text: str) -> pd.DataFrame | None:
     name = clean_name(m.group(1)) if m else ''
     if name:
         fields.append(('Name', name))
-    m = re.search(r'patient\s*(?:id|identifier|no\.?|number|#)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,30})', text, re.I)
+    m = re.search(r'(?:patient\s*(?:id|identifier|no\.?|number|#)|^[ \t]*id)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,30})', text, re.I | re.M)
     if m:
         fields.append(('Patient ID', m.group(1)))
     m = re.search(r'\b(?:sex|gender)\s*[:\-]?\s*(female|male|f|m)\b', text, re.I)
@@ -526,6 +744,10 @@ def _profile_from_text(text: str) -> pd.DataFrame | None:
 def _labs_from_text(text: str, when) -> tuple[pd.DataFrame, int]:
     rows, converted, seen = [], 0, set()
     for line in text.splitlines():
+        line_date_match = re.search(_DATE, line, re.I)
+        line_date = parse_date(line_date_match.group(1)) if line_date_match else when
+        if line_date is None or pd.isna(line_date):
+            line_date = when
         low = ' ' + re.sub(r'\s+', ' ', line.lower()) + ' '
         for alias, canon in ALIASES:
             m = re.search(r'(?<![a-z0-9])' + re.escape(alias) + r'(?![a-z0-9])', low)
@@ -545,17 +767,30 @@ def _labs_from_text(text: str, when) -> tuple[pd.DataFrame, int]:
             value, unit2, did = convert(canon, float(v.group(1)), unit)
             if not plausible(canon, value, unit):
                 break                                        # wrong unit for this test, or a misread number
-            key = (canon, value)
-            if canon not in seen and key not in seen:
-                rows.append({'Date': when, 'Test Name': canon, 'Result': value, 'Unit': unit2,
+            key = (canon, str(line_date), value)
+            if key not in seen:
+                rows.append({'Date': line_date, 'Test Name': canon, 'Result': value, 'Unit': unit2,
                              'Reference Range': convert_range(canon, ref.group(1), unit) if ref else ''})
-                seen.add(canon)
+                seen.add(key)
                 converted += did
             break
     return pd.DataFrame(rows, columns=SHEET_COLUMNS['Lab Results']), converted
 
 
 def _vitals_from_text(text: str, when) -> pd.DataFrame | None:
+    # First parse table-style home BP logs (date/time, BP, pulse), preserving every reading.
+    rows = []
+    for line in text.splitlines():
+        m = re.search(r'(?P<date>' + _DATE + r')\s+(?:(?P<time>\d{1,2}:\d{2})\s+)?(?P<bp>\d{2,3}\s*/\s*\d{2,3})(?:\s+(?P<pulse>\d{2,3}))?', line)
+        if not m: continue
+        dt = parse_date(m.group('date'))
+        if dt is None: continue
+        sbp, dbp = [float(x) for x in re.findall(r'\d{2,3}', m.group('bp'))]
+        row = {'Date': dt, 'Systolic BP': sbp, 'Diastolic BP': dbp}
+        if m.group('pulse'): row['Resting HR'] = float(m.group('pulse'))
+        rows.append(row)
+    if rows:
+        return pd.DataFrame(rows).reindex(columns=SHEET_COLUMNS['Vitals Daily'])
     low = text.lower()
     row = {'Date': when}
     m = re.search(r'(?:blood pressure|\bbp\b)\D{0,20}(\d{2,3})\s*/\s*(\d{2,3})', low)
@@ -566,8 +801,7 @@ def _vitals_from_text(text: str, when) -> pd.DataFrame | None:
                      ('SpO2 %', r'(?:spo2|oxygen saturation)\D{0,12}(\d{2,3})\s*%'),
                      ('Respiratory Rate', r'respiratory rate\D{0,12}(\d{1,2})\b')):
         m = re.search(pat, low)
-        if m:
-            row[col] = float(m.group(1))
+        if m: row[col] = float(m.group(1))
     m = re.search(r'\bweight\D{0,12}(\d{2,3}(?:\.\d)?)\s*(kg|lbs?|pounds)\b', low)
     if m:
         w = float(m.group(1))
@@ -576,9 +810,156 @@ def _vitals_from_text(text: str, when) -> pd.DataFrame | None:
     if m:
         t = float(m.group(1))
         row['Temp C'] = round((t - 32) / 1.8, 1) if m.group(2) == 'f' else t
+    if len(row) == 1: return None
+    return pd.DataFrame([row]).reindex(columns=[c for c in SHEET_COLUMNS['Vitals Daily'] if c in row])
+
+
+def _wearable_from_text(text: str, when) -> pd.DataFrame | None:
+    """Extract wearable values, preserving dates when OCR/text contains one measurement per line."""
+    patterns = [('Steps', r'(?:steps|step count|average steps(?:/day| per day)?)\D{0,20}(\d[\d,]{0,6})'),
+                ('Sleep Hours', r'(?:sleep(?: duration| avg)?|sleep hours)\D{0,20}(\d{1,2}(?:\.\d)?)\s*(?:hours?|h)?'),
+                ('Active Minutes', r'(?:active minutes|activity minutes)\D{0,20}(\d{1,4})'),
+                ('Resting HR', r'(?:resting hr|resting heart rate)\D{0,20}(\d{2,3})')]
+    rows = []
+    for line in text.splitlines():
+        date_match = re.search(_DATE, line, re.I)
+        dt = parse_date(date_match.group(1)) if date_match else when
+        row = {'Date': dt if dt is not None else pd.NaT}
+        low = line.lower().replace('o', '0') if re.search(r'\d+h[oO0]?\d+min', line, re.I) else line.lower()
+        # OCR sleep duration forms such as 7h24min, 7 h 24 min, and 8h06.
+        sleep = re.search(r'\b(\d{1,2})\s*h\s*(\d{1,3})\s*(?:min|m)?\b', low, re.I)
+        if sleep:
+            row['Sleep Hours'] = round(int(sleep.group(1)) + int(sleep.group(2))/60, 2)
+        for col, pattern in patterns:
+            if col == 'Sleep Hours' and 'Sleep Hours' in row:
+                continue
+            m = re.search(pattern, low, re.I)
+            if m:
+                val = float(m.group(1).replace(',', ''))
+                if col == 'Sleep Hours' and re.search(r'\b(min|mins|minutes)\b', low[m.end():m.end()+12]):
+                    val /= 60
+                row[col] = val
+        if len(row) > 1:
+            rows.append(row)
+    if rows:
+        df = pd.DataFrame(rows)
+        # Keep dates separate; only consolidate multiple same-day OCR fragments.
+        value_cols = [c for c in df.columns if c != 'Date']
+        df = df.groupby('Date', dropna=False, as_index=False)[value_cols].mean().round(2)
+        return df.reindex(columns=SHEET_COLUMNS['Wearable Daily'])
+    # Undated single-summary text fallback.
+    low = text.lower()
+    row = {'Date': when}
+    for col, pattern in patterns:
+        m = re.search(pattern, low, re.I)
+        if m:
+            val = float(m.group(1).replace(',', ''))
+            if col == 'Sleep Hours' and re.search(r'\b(min|mins|minutes)\b', low[m.end():m.end()+12]):
+                val /= 60
+            row[col] = val
     if len(row) == 1:
         return None
-    return pd.DataFrame([row]).reindex(columns=[c for c in SHEET_COLUMNS['Vitals Daily'] if c in row])
+    return pd.DataFrame([row]).reindex(columns=SHEET_COLUMNS['Wearable Daily'])
+
+
+def _cycles_from_text(text: str) -> pd.DataFrame | None:
+    rows = []
+    # Supports common plain-text cycle log rows: YYYY-MM-DD, cycle length, bleed days, symptoms.
+    for line in text.splitlines():
+        m = re.search(r'(?P<date>' + _DATE + r')\s+(?P<len>\d{2,3})\s*(?:days?)?\s+(?P<bleed>\d{1,2})\s*(?:days?)?(?:\s+(?P<sym>[^|,;]+))?', line, re.I)
+        if not m: continue
+        dt = parse_date(m.group('date'))
+        length, bleed = int(m.group('len')), int(m.group('bleed'))
+        if dt is None or not 10 <= length <= 120 or not 1 <= bleed <= 20: continue
+        rows.append({'Cycle': len(rows)+1, 'Start Date': dt, 'Cycle Length': length, 'Bleeding Days': bleed,
+                    'Symptoms': (m.group('sym') or '').strip(), 'Severity': ''})
+    return pd.DataFrame(rows, columns=SHEET_COLUMNS['Women Health']) if rows else None
+
+
+_CONTEXT_HEADINGS = {
+    'medications': {'medication', 'medications', 'current medications', 'medication list', 'medication history', 'medicines', 'drugs', 'treatment'},
+    'history': {'diagnoses', 'diagnosis', 'problem list', 'medical history', 'past medical history', 'conditions', 'findings', 'history'},
+    'notes': {'medical summary', 'summary', 'clinical notes', 'encounters and notes', 'encounter notes', 'assessment', 'plan', 'assessment and plan', 'impression', 'notes'},
+}
+
+def _context_sections(text):
+    sections, current = {}, None
+    heading_set = {h for values in _CONTEXT_HEADINGS.values() for h in values}
+    for line in text.splitlines():
+        clean = line.strip().strip(':').strip()
+        key = clean.lower()
+        if key in heading_set:
+            current = next(k for k, values in _CONTEXT_HEADINGS.items() if key in values)
+            sections.setdefault(current, [])
+            continue
+        # A new non-medication section must close the previous section. Otherwise a trailing
+        # paragraph (or the next table's contents) can be misclassified as another medication.
+        if key in {'vitals', 'vital signs', 'patient details', 'patient information', 'demographics',
+                   'laboratory results', 'lab results', 'test results', 'allergies'}:
+            current = 'history' if key == 'allergies' else None
+            if current == 'history': sections.setdefault(current, [])
+            continue
+        # DOCX tables often have a header row followed by data rows; the row text is cell-separated.
+        compact = _norm(clean)
+        if ('medication' in compact or 'medicine' in compact or 'drug' in compact) and any(x in compact for x in ('dose', 'frequency', 'route')):
+            current = 'medications'; sections.setdefault(current, []); continue
+        if any(x in compact for x in ('diagnosis', 'condition', 'finding')) and any(x in compact for x in ('date', 'status', 'onset')):
+            current = 'history'; sections.setdefault(current, []); continue
+        # Label/value lines in clinical summaries are common in DOCX tables and text reports.
+        m = re.match(r'^(medications?|medication list|current medications|diagnosis|diagnoses|condition|medical history|past medical history|summary|assessment|plan|clinical notes?)\s*[:\-]\s*(.+)$', clean, re.I)
+        if m:
+            label = m.group(1).lower()
+            kind = 'medications' if label.startswith('med') else 'history' if label.startswith(('diagn', 'condition', 'medical history', 'past medical')) else 'notes'
+            sections.setdefault(kind, []).append(m.group(2).strip())
+            current = None
+            continue
+        if current and clean:
+            sections[current].append(clean)
+    return sections
+
+def _context_sheets(text, when):
+    sheets = {}
+    sections = _context_sections(text)
+    meds = []
+    for line in sections.get('medications', []):
+        line = re.sub(r'^[\s*•\-\d.)]+', '', line).strip()
+        if not line or re.search(r'\b(medication|drug)\b.*\b(dose|frequency|route)\b', line, re.I): continue
+        # Preserve the written medication and dose; parse common structured fields if present.
+        m = re.search(r'(?P<name>[A-Za-z][A-Za-z0-9 -]+?)\s+(?P<dose>\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|units?)(?:\s*/\s*[^,;]+)?)', line, re.I)
+        name = m.group('name').strip() if m else re.split(r'[,;|]', line)[0].strip()
+        norm_name = _norm(name)
+        if (not re.search(r'[A-Za-z]{2,}', name) or norm_name in {'vitals', 'medication', 'medications', 'medicine', 'drug', 'drugs', 'treatment'}
+                or any(term in norm_name for term in ('blood pressure', 'systolic', 'diastolic', 'pulse', 'weight', 'vitals'))
+                or re.match(r'^/?\d{2,3}\s', name)):
+            continue
+        dose = m.group('dose').strip() if m else ''
+        freq = re.search(r'\b(once|twice|three times|daily|nightly|every morning|every evening|weekly|monthly|as needed|prn|bid|tid|qid|qd|q\d+h|every \d+ hours?)\b', line, re.I)
+        route = re.search(r'\b(oral|by mouth|topical|inhaled|injection|subcutaneous|intravenous|iv)\b', line, re.I)
+        start = re.search(r'(?:started|start|since|from)\s*[: ]?\s*(' + _DATE + r')', line, re.I)
+        end = re.search(r'(?:stopped|end|until|to)\s*[: ]?\s*(' + _DATE + r')', line, re.I)
+        status = 'Discontinued' if re.search(r'discontinued|stopped|ceased', line, re.I) else 'Active'
+        meds.append({'Medication ID': f'MED-{len(meds)+1:02d}', 'Medication': name, 'Dose': dose,
+                     'Frequency': freq.group(1) if freq else '', 'Route': route.group(1) if route else '',
+                     'Start Date': parse_date(start.group(1)) if start else pd.NaT,
+                     'End Date': parse_date(end.group(1)) if end else pd.NaT, 'Status': status,
+                     'Indication': '', 'Tolerance / Adverse Effect': '', 'Change Rationale': line})
+    if meds: sheets['Medication History'] = pd.DataFrame(meds, columns=SHEET_COLUMNS['Medication History'])
+    history = []
+    for line in sections.get('history', []):
+        line = re.sub(r'^[\s*•\-\d.)]+', '', line).strip()
+        if not line: continue
+        dm = re.search(_DATE, line, re.I)
+        dt = parse_date(dm.group(1)) if dm else when
+        event = re.sub(_DATE, '', line, count=1, flags=re.I).strip(' -–—,;:()') if dm else line
+        status = 'Resolved' if re.search(r'resolved|past|previous|history of', line, re.I) else 'Active'
+        history.append({'Date': dt if dt is not None else pd.NaT, 'Encounter / Type': 'Medical history',
+                       'Finding / Event': event, 'Status': status, 'Notes': line})
+    if history: sheets['Medical History'] = pd.DataFrame(history, columns=SHEET_COLUMNS['Medical History'])
+    notes = sections.get('notes', [])
+    if notes:
+        sheets['Encounters & Notes'] = pd.DataFrame([{'Date': when if when is not None else pd.NaT,
+            'Encounter': 'Medical summary', 'Clinical Note': '\n'.join(notes)}], columns=SHEET_COLUMNS['Encounters & Notes'])
+    return sheets
 
 
 def read_report_text(text: str, kind: str = 'report') -> Extraction:
@@ -587,17 +968,30 @@ def read_report_text(text: str, kind: str = 'report') -> Extraction:
     prof = _profile_from_text(text)
     if prof is not None:
         ex.sheets['Patient Profile'] = prof
-    if when is None:
-        probe = pd.Timestamp('2000-01-01')                  # are there values at all, or just no date?
-        has_values = len(_labs_from_text(text, probe)[0]) or _vitals_from_text(text, probe) is not None
-        ex.note = 'No test date found; stored only.' if has_values else 'No health values found; stored only.'
-        return ex
-    labs, ex.converted = _labs_from_text(text, when)
-    if len(labs):
-        ex.sheets['Lab Results'] = labs
-    vitals = _vitals_from_text(text, when)
-    if vitals is not None:
-        ex.sheets['Vitals Daily'] = vitals
+    ids = {m.group(1).strip() for m in re.finditer(r'(?:patient\s*(?:id|identifier|no\.?|number|#)|^[ \t]*id)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,30})', text, re.I | re.M)}
+    if len(ids) > 1:
+        ex.identity_conflict = 'The document contains multiple distinct Patient IDs: ' + ', '.join(sorted(ids))
+    # Preserve extracted values for review even when no measurement date is available.
+    # Extraction.readings counts only dated rows, so undated content is stored as a document,
+    # not mixed into the patient's time-series analysis or risk inputs.
+    labs, ex.converted = _labs_from_text(text, when if when is not None else pd.NaT)
+    if len(labs): ex.sheets['Lab Results'] = labs
+    vitals = _vitals_from_text(text, when if when is not None else pd.NaT)
+    if vitals is not None: ex.sheets['Vitals Daily'] = vitals
+    cycles = _cycles_from_text(text)
+    if cycles is not None: ex.sheets['Women Health'] = cycles
+    wearable = _wearable_from_text(text, when if when is not None else pd.NaT)
+    if wearable is not None: ex.sheets['Wearable Daily'] = wearable
+    for sheet, frame in _context_sheets(text, when).items():
+        ex.sheets[sheet] = frame
+    has_extracted_values = any(
+        name in READING_SHEETS and frame is not None and not frame.empty
+        for name, frame in ex.sheets.items()
+    )
+    if not has_extracted_values:
+        ex.note = 'No health values found; stored only.'
+    elif when is None or ex.readings == 0:
+        ex.note = 'Health values extracted, but no measurement date was found; dates left unknown.'
     return ex
 
 
@@ -606,11 +1000,44 @@ def pdf_text(raw: bytes) -> str:
     reader = PdfReader(io.BytesIO(raw))
     pages = []
     for page in reader.pages[:30]:
-        try:
-            pages.append(page.extract_text(extraction_mode='layout') or '')
-        except TypeError:                                  # older pypdf without layout mode
-            pages.append(page.extract_text() or '')
-    return '\n'.join(pages)
+        try: pages.append(page.extract_text(extraction_mode='layout') or '')
+        except TypeError: pages.append(page.extract_text() or '')
+    text = '\n'.join(pages)
+    if text.strip(): return text
+    # Scanned PDFs: render pages with PyMuPDF (optional but installed through requirements) and OCR.
+    try:
+        import fitz
+        import pytesseract
+        from PIL import Image
+        _configure_tesseract()
+        doc = fitz.open(stream=raw, filetype='pdf')
+        ocr_pages = []
+        for page in doc[:30]:
+            pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+            image = Image.open(io.BytesIO(pix.tobytes('png'))).convert('RGB')
+            ocr_pages.append(pytesseract.image_to_string(image, config='--psm 6'))
+        return '\n'.join(ocr_pages)
+    except Exception:
+        return ''
+
+
+def pdf_ocr_text(raw: bytes) -> str:
+    """OCR PDF pages when text extraction is poor; return empty if OCR is unavailable."""
+    try:
+        import fitz
+        import pytesseract
+        from PIL import Image
+        _configure_tesseract()
+        doc = fitz.open(stream=raw, filetype='pdf')
+        pages = []
+        for page in doc[:30]:
+            pix = page.get_pixmap(matrix=fitz.Matrix(2.2, 2.2), alpha=False)
+            img = Image.open(io.BytesIO(pix.tobytes('png'))).convert('L')
+            img = img.point(lambda x: 255 if x > 165 else 0)
+            pages.append(pytesseract.image_to_string(img, config='--psm 6'))
+        return '\n'.join(pages)
+    except Exception:
+        return ''
 
 
 def docx_text(raw: bytes) -> str:
@@ -624,9 +1051,20 @@ def docx_text(raw: bytes) -> str:
     return re.sub(r'<[^>]+>', '', xml).replace('&amp;', '&').replace('&lt;', '<').replace('&gt;', '>')
 
 
+def _configure_tesseract():
+    import shutil
+    import pytesseract
+    if shutil.which('tesseract'):
+        return
+    # Windows default installation path, used when the installer did not update PATH.
+    candidate = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+    if Path(candidate).exists(): pytesseract.pytesseract.tesseract_cmd = candidate
+
+
 def ocr_available() -> bool:
     try:
         import pytesseract
+        _configure_tesseract()
         pytesseract.get_tesseract_version()
         return True
     except Exception:
@@ -634,11 +1072,32 @@ def ocr_available() -> bool:
 
 
 def image_text(raw: bytes) -> str | None:
-    if not ocr_available():
-        return None
+    if not ocr_available(): return None
     import pytesseract
-    from PIL import Image
-    return pytesseract.image_to_string(Image.open(io.BytesIO(raw)))
+    from PIL import Image, ImageEnhance, ImageOps
+    image = Image.open(io.BytesIO(raw)).convert('RGB')
+    gray = ImageOps.grayscale(image)
+    gray = ImageEnhance.Contrast(gray).enhance(1.35)
+    if max(gray.size) < 1800:
+        scale = min(2.0, 1800 / max(gray.size))
+        gray = gray.resize((int(gray.width * scale), int(gray.height * scale)))
+    # PSM 6 is best for most lab tables; PSM 11 is a fallback for sparse layouts.
+    primary = pytesseract.image_to_string(gray, config='--psm 6')
+    if len(primary.strip()) >= 40:
+        return primary.strip()
+    return pytesseract.image_to_string(gray, config='--psm 11').strip()
+
+
+def image_text_sparse(raw: bytes) -> str | None:
+    """Alternate sparse-layout OCR mode, used only if normal image extraction finds no readings."""
+    if not ocr_available(): return None
+    import pytesseract
+    from PIL import Image, ImageOps
+    image = ImageOps.grayscale(Image.open(io.BytesIO(raw)).convert('RGB'))
+    if max(image.size) < 1800:
+        scale = min(2.0, 1800 / max(image.size))
+        image = image.resize((int(image.width * scale), int(image.height * scale)))
+    return pytesseract.image_to_string(image, config='--psm 11').strip()
 
 
 # ---------------------------------------------------------------- entry point
@@ -654,6 +1113,12 @@ def extract(filename: str, raw: bytes) -> Extraction:
             text = pdf_text(raw)
             ex = read_report_text(text) if text.strip() else Extraction(
                 kind='report', note='No readable text (scanned PDF); stored only.')
+            if ex.readings == 0 and ocr_available():
+                ocr_text = pdf_ocr_text(raw)
+                if ocr_text.strip():
+                    ocr_ex = read_report_text(ocr_text, kind='report')
+                    if ocr_ex.readings > ex.readings or (not ex.sheets and ocr_ex.sheets):
+                        ex = ocr_ex
         elif ext == '.docx':
             ex = read_report_text(docx_text(raw))
         elif ext == '.txt':
@@ -662,6 +1127,12 @@ def extract(filename: str, raw: bytes) -> Extraction:
             text = image_text(raw)
             ex = read_report_text(text, kind='image') if text else Extraction(
                 kind='image', note='Photo stored only (OCR not installed).')
+            if ex.readings == 0 and ocr_available():
+                alt_text = image_text_sparse(raw)
+                if alt_text:
+                    alt_ex = read_report_text(alt_text, kind='image')
+                    if alt_ex.readings > ex.readings or (not ex.sheets and alt_ex.sheets):
+                        ex = alt_ex
         else:
             return Extraction(note='Stored only.')
     except Exception as error:                              # a damaged or unusual file: keep it, explain why
@@ -676,7 +1147,10 @@ def describe(ex: Extraction) -> str:
     parts = []
     names = {'Lab Results': ('lab result', 'lab results'), 'Vitals Daily': ('vitals day', 'vitals days'),
              'Wearable Daily': ('activity/sleep day', 'activity/sleep days'), 'Women Health': ('cycle', 'cycles'),
-             'Habits Weekly': ('habits week', 'habits weeks'), 'Symptoms Timeline': ('symptom entry', 'symptom entries')}
+             'Habits Weekly': ('habits week', 'habits weeks'), 'Symptoms Timeline': ('symptom entry', 'symptom entries'),
+             'Medical History': ('medical history item', 'medical history items'),
+             'Medication History': ('medication', 'medications'),
+             'Encounters & Notes': ('clinical note', 'clinical notes')}
     for sheet, (one, many) in names.items():
         n = len(ex.sheets.get(sheet, ()))
         if n:

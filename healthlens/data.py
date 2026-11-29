@@ -46,13 +46,16 @@ DATE_COLUMNS = ('Date', 'Start Date', 'End Date', 'Week Start', 'Month')
 
 
 def to_datetime(col: pd.Series) -> pd.Series:
-    """Excel serial numbers and ordinary date strings -> Timestamps."""
+    """Excel serial numbers and ordinary date strings -> Timestamps, without converting all-NaN serials."""
     if pd.api.types.is_datetime64_any_dtype(col):
         return pd.to_datetime(col, errors='coerce')
     numeric = pd.to_numeric(col, errors='coerce')
-    excel = pd.to_datetime(numeric, unit='D', origin='1899-12-30', errors='coerce')
-    ordinary = pd.to_datetime(col.where(numeric.isna()), errors='coerce')
-    return excel.where(numeric.notna(), ordinary)
+    mask = numeric.notna()
+    excel = pd.Series(pd.NaT, index=col.index, dtype='datetime64[ns]')
+    if mask.any():
+        excel.loc[mask] = pd.to_datetime(numeric.loc[mask], unit='D', origin='1899-12-30', errors='coerce')
+    ordinary = pd.to_datetime(col.where(~mask), errors='coerce')
+    return excel.where(mask, ordinary)
 
 
 def clean_sheet(frame: pd.DataFrame) -> pd.DataFrame:

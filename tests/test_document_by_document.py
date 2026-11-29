@@ -3,7 +3,7 @@
 The record belongs to the account from the first upload; Patient IDs, sex and date of birth printed in documents are
 facts compared with what the record already knows. The back end decides; the patient is never asked to vouch:
   reject  a different name, sex or date of birth, period data for a male record, or a Patient ID the record has not
-          seen unless the same name or date of birth shows it is the same person;
+          seen (strict mismatch rejection); 
   accept  everything else (no ID, a known ID, the first document, old reports);
   leave out impossible single readings, keeping the rest of the document.
 """
@@ -65,32 +65,29 @@ def test_documents_without_an_id_join_in_any_order(env):
     assert {d['kind'] for d in docs('lena').values()} == {'patient'}
 
 
-# ---------------------------------------------------------------- a Patient ID not seen before
-def test_new_id_with_the_same_name_is_added(env):
-    """Another clinic's number, but the report shows the same patient name: same person, added."""
+# ---------------------------------------------------------------- strict Patient ID mismatch checks
+def test_new_id_with_the_same_name_is_rejected_by_strict_identity_gate(env):
+    """A different Patient ID is rejected even when the report shows the same name."""
     c = new_browser('omar', make_account=True)
     upload(c, [sample('01_lab_report_2025-09-25.pdf')])                  # Maya Patel, PC0303
     html = upload(c, [with_id('07_clinic_visit_2026-04-18.txt', 'HOSP77')]).get_data(as_text=True)
-    assert 'Not added' not in html
-    assert docs('omar')['HOSP77_07_clinic_visit_2026-04-18.txt']['kind'] == 'patient'
-    assert {r['value'] for r in rows('SELECT value FROM patient_identifiers')} == {'PC0303', 'HOSP77'}
-    upload(c, [with_id('03_home_blood_pressure_monitor.csv', 'HOSP77')])  # HOSP77 is now known: added
-    assert docs('omar')['HOSP77_03_home_blood_pressure_monitor.csv']['kind'] == 'patient'
+    assert 'Not added' in html
+    assert 'HOSP77_07_clinic_visit_2026-04-18.txt' not in docs('omar')
+    assert {r['value'] for r in rows('SELECT value FROM patient_identifiers')} == {'PC0303'}
 
 
-def test_new_id_with_the_same_date_of_birth_is_added(env):
+def test_new_id_with_the_same_date_of_birth_is_rejected_by_strict_identity_gate(env):
     c = new_browser('ines', make_account=True)
     upload(c, [sample('01_lab_report_2025-09-25.pdf')])                  # DOB 1994-03-15
     html = upload(c, [note('Patient ID: LAB55\nDOB: 1994-03-15')]).get_data(as_text=True)
-    assert 'Not added' not in html and docs('ines')['note.txt']['kind'] == 'patient'
+    assert 'Not added' in html and 'note.txt' not in docs('ines')
 
 
 def test_new_id_without_a_matching_name_or_birth_date_is_rejected(env):
     c = new_browser('ivy', make_account=True)
     upload(c, [sample('01_lab_report_2025-09-25.pdf')])
     html = upload(c, [with_id('08_lab_results_2026-01-08.csv', 'PC0999')]).get_data(as_text=True)
-    assert ('PC0999_08_lab_results_2026-01-08.csv shows Patient ID PC0999, but your record has PC0303 and the document '
-            'does not show the same name or date of birth. Not added.') in html
+    assert ('PC0999_08_lab_results_2026-01-08.csv shows Patient ID PC0999, but your record has PC0303. Not added.') in html
     assert 'PC0999_08_lab_results_2026-01-08.csv' not in docs('ivy')
     assert [r['value'] for r in rows('SELECT value FROM patient_identifiers')] == ['PC0303']
 
@@ -217,8 +214,8 @@ def test_judge_rules():
     assert judge(name='Patel, Maya') == 'accept' and judge(name='Jane Doe') == 'reject'
     assert judge(patient_id='A1') == 'accept'                                        # known ID
     assert judge(patient_id='B1') == 'reject'                                        # new ID, nothing matches
-    assert judge(patient_id='B1', name='Maya Patel') == 'accept'                     # new ID, same name
-    assert judge(patient_id='B1', birth_date='1994-03-15') == 'accept'               # new ID, same date of birth
+    assert judge(patient_id='B1', name='Maya Patel') == 'reject'                     # mismatch is strict
+    assert judge(patient_id='B1', birth_date='1994-03-15') == 'reject'               # mismatch is strict
     assert R.judge(R.DocFacts(patient_id='A1'), {}, set(), 'x').action == 'accept'   # first ID on the record
     assert R.judge(R.DocFacts(has_cycles=True), {'sex': R.Known('Male', False)}, set(), 'x').action == 'reject'
     assert {R.judge(R.DocFacts(**f), known, {'A1'}, 'x').action for f in ({}, {'name': ''})} == {'accept'}
@@ -252,9 +249,63 @@ def test_documents_left_waiting_by_an_earlier_version_become_stored_only(env):
     assert [d['kind'] for d in docs('vic').values()] == ['document']
 
 
-def test_profile_card_shows_the_records_name_and_every_patient_id(env):
+def test_profile_card_shows_the_records_name_and_only_accepted_patient_ids(env):
     c = new_browser('una', make_account=True)
     upload(c, [sample('01_lab_report_2025-09-25.pdf')])                   # Maya Patel, PC0303
-    upload(c, [note('Patient name: PATEL, Maya R.\nPatient ID: WIC-4471')])    # same person, walk-in clinic
+    result = upload(c, [note('Patient name: PATEL, Maya R.\nPatient ID: WIC-4471')]).get_data(as_text=True)
     page = c.get('/profile').get_data(as_text=True)
-    assert '<dt>Patient ID</dt><dd>PC0303, WIC-4471</dd>' in page and '<dt>Name</dt><dd>Maya Patel</dd>' in page
+    # A different printed ID is rejected even when the name matches; it must not be merged into the record.
+    assert 'Not added' in result
+    assert '<dt>Patient ID</dt><dd>PC0303</dd>' in page and '<dt>Name</dt><dd>Maya Patel' in page
+
+
+def test_patient_id_mismatch_is_rejected_even_when_name_and_dob_match(env):
+    c = new_browser('strict_id', make_account=True)
+    upload(c, [sample('01_lab_report_2025-09-25.pdf')])
+    html = upload(c, [note('Patient name: Maya Patel\nPatient ID: HOSP77\nDOB: 1994-03-15')]).get_data(as_text=True)
+    assert 'Patient ID HOSP77' in html and 'Not added' in html
+    assert 'note.txt' not in docs('strict_id')
+
+
+def test_multi_patient_id_csv_is_refused(env):
+    c = new_browser('multiid', make_account=True)
+    content = b'Date,Patient ID,Test Name,Result,Unit\n2026-11-20,HL-101,Glucose,88,mg/dL\n2026-11-20,HL-202,HbA1c,5.2,%\n'
+    html = upload(c, [('mixed_patients.csv', content)]).get_data(as_text=True)
+    assert 'multiple distinct Patient IDs' in html
+    assert 'mixed_patients.csv' not in docs('multiid')
+
+
+def test_dob_is_not_used_as_report_or_measurement_date(env):
+    from healthlens.extract import read_report_text
+    text = 'Patient Name: Aisha Khan\nPatient ID: HL-TEST-303\nDOB: 2001-02-17\nFasting glucose: 88 mg/dL\nHbA1c: 5.2 %'
+    ex = read_report_text(text)
+    assert 'Lab Results' in ex.sheets
+    assert ex.sheets['Lab Results']['Date'].isna().all()
+    assert ex.note and 'date was found' in ex.note
+
+
+def test_text_period_tracker_and_bp_log_extract_multiple_rows(env):
+    from healthlens.extract import read_report_text
+    cycle_text = 'Patient Name: Aisha Khan\nPatient ID: HL-TEST-303\nDOB: 2001-02-17\nCycle log\n2026-09-22 28 4 Mild cramps\n2026-10-20 28 5 Fatigue\n2026-11-17 28 5 Mild cramps'
+    ex = read_report_text(cycle_text)
+    assert len(ex.sheets['Women Health']) == 3
+    bp_text = 'Patient Name: Daniel Brooks\nPatient ID: HL-TEST-202\nHome BP log\n2026-11-20 07:30 136/84 78\n2026-11-20 20:45 132/82 76\n2026-11-21 07:25 138/86 80'
+    bp = read_report_text(bp_text)
+    assert len(bp.sheets['Vitals Daily']) == 3
+    assert list(bp.sheets['Vitals Daily']['Systolic BP']) == [136,132,138]
+
+
+def test_ocr_style_standalone_id_label_is_parsed(env):
+    from healthlens.extract import read_report_text
+    text = 'name: Aisha Khan\nid: HL-TEST-303\nsex: Female\ndob: 2001-02-17\nFasting glucose: 88 mg/dL'
+    ex = read_report_text(text)
+    assert ex.patient_id == 'HL-TEST-303'
+    assert ex.sheets['Patient Profile'].to_dict('records')[1]['Value'] == 'HL-TEST-303'
+
+
+def test_fitness_report_text_extracts_wearable_fields(env):
+    from healthlens.extract import read_report_text
+    ex = read_report_text('Fitness summary\nAverage steps/day: 8573\nSleep hours: 7.4\nActive minutes/week: 274\nResting HR avg: 71 bpm')
+    assert 'Wearable Daily' in ex.sheets
+    row = ex.sheets['Wearable Daily'].iloc[0]
+    assert row['Steps'] == 8573 and row['Sleep Hours'] == 7.4 and row['Resting HR'] == 71
