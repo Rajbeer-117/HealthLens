@@ -1,4 +1,4 @@
-"""Chatbot speed and timing: response times recorded per answer, the AI prompt and answer unchanged,
+"""Chatbot speed, privacy boundaries and timing: responses are timed, provider context is de-identified,
 Ollama model kept loaded (keep_alive) and warmed up when a page opens.
 Owner: Rabiya Farooq (Team Lead & AI Lead). Shared set-up (database per test, sign-up/sign-in helpers) is in tests/conftest.py.
 Run all tests:  python -m pytest -q"""
@@ -13,26 +13,26 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from conftest import (sqlite_only, needs_postgres, TEST_PG, PASSWORD, PDF, ROOT, app_module, llm, workbook_bytes, register, login, new_browser, csrf, upload, rows, make_admin, uid, team_names, team_post)  # noqa: F401
+from conftest import (PASSWORD, PDF, ROOT, app_module, llm, workbook_bytes, register, login, new_browser, csrf, upload, rows, make_admin, uid, team_names, team_post, record_key)  # noqa: F401
 
 
 def test_chat_reply_includes_timing_and_is_recorded(env):
     c = new_browser(make_account=True)
     upload(c, [('PC0101.xlsx', workbook_bytes('PC0101'))])
-    r = c.post('/api/patients/PC0101/ask', headers={'X-CSRF-Token': csrf(c)}, json={'question': 'How has my blood pressure changed?'}).get_json()
+    r = c.post(f'/api/patients/{record_key(c)}/ask', headers={'X-CSRF-Token': csrf(c)}, json={'question': 'How has my blood pressure changed?'}).get_json()
     t = r['timing']
     assert {'total_ms', 'analysis_ms', 'llm_ms', 'attempts'} <= set(t)
     assert t['total_ms'] >= t['analysis_ms'] >= 0
     assert {'answer', 'evidence', 'mode', 'guardrails', 'trace', 'latency_ms'} <= set(r)   # same response fields as before
     m = rows('SELECT * FROM chat_metrics')
-    assert len(m) == 1 and m[0]['patient'] == 'PC0101' and m[0]['mode'] == 'offline' and m[0]['total_ms'] == t['total_ms']
+    assert len(m) == 1 and m[0]['patient'] == record_key(c) and m[0]['mode'] == 'data' and m[0]['total_ms'] == t['total_ms']
     assert 'blood pressure' not in json.dumps([dict(x) for x in m]).lower()   # no question text is stored
 
 
 def test_screened_questions_are_timed_too(env):
     c = new_browser(make_account=True)
     upload(c, [('PC0101.xlsx', workbook_bytes('PC0101'))])
-    r = c.post('/api/patients/PC0101/ask', headers={'X-CSRF-Token': csrf(c)}, json={'question': 'Do I have diabetes?'}).get_json()
+    r = c.post(f'/api/patients/{record_key(c)}/ask', headers={'X-CSRF-Token': csrf(c)}, json={'question': 'Do I have diabetes?'}).get_json()
     assert r['mode'] == 'screened' and r['timing']['total_ms'] >= 0
     assert rows('SELECT mode FROM chat_metrics')[0]['mode'] == 'screened'
 
@@ -80,19 +80,34 @@ def a101():
     return analyze_book(pd.read_excel(io.BytesIO(raw), sheet_name=None, engine='openpyxl'))
 
 
-def test_llm_receives_exactly_the_original_prompt(a101, provider, monkeypatch):
-    """The model gets the same system prompt, full record context and task as before, with no length cap,
-    and the answer passed back is exactly what the model wrote."""
+
+def test_personal_and_off_topic_questions_never_reach_ai_provider(a101, provider, monkeypatch):
     monkeypatch.setenv('HEALTHLENS_LLM_PROVIDER', 'openai')
     monkeypatch.setenv('OPENAI_API_KEY', 'test')
     monkeypatch.setenv('OPENAI_BASE_URL', f'http://127.0.0.1:{provider.server_port}/v1')
-    q = 'How has my blood pressure changed?'
+
+    personal = llm.ask(a101, 'What is my name?')
+    unrelated = llm.ask(a101, 'Give me a pizza recipe.')
+
+    assert personal['mode'] == unrelated['mode'] == 'screened'
+    assert personal['screen'] == 'personal_details'
+    assert unrelated['screen'] == 'off_topic'
+    assert _Provider.requests == []  # blocked before any patient context is sent to a provider
+
+def test_llm_receives_the_expected_deidentified_prompt(a101, provider, monkeypatch):
+    """The provider gets the current system prompt, privacy-filtered record context and task."""
+    monkeypatch.setenv('HEALTHLENS_LLM_PROVIDER', 'openai')
+    monkeypatch.setenv('OPENAI_API_KEY', 'test')
+    monkeypatch.setenv('OPENAI_BASE_URL', f'http://127.0.0.1:{provider.server_port}/v1')
+    q = 'Can you explain my stress history?'
     r = llm.ask(a101, q)
     path, body = _Provider.requests[0]
     assert set(body) == {'model', 'temperature', 'messages'} and body['temperature'] == 0.2
     assert body['messages'] == [{'role': 'system', 'content': llm.HEALTHLENS_SYSTEM_PROMPT},
                                 {'role': 'system', 'content': llm.HEALTHLENS_SYSTEM_PROMPT},
                                 {'role': 'user', 'content': f'{llm.build_context(a101)}\n\n{llm.ASK_TASK}\n<question>{q}</question>'}]
+    sent_context = body['messages'][-1]['content']
+    assert 'PC0101' not in sent_context and not re.search(r'\b20\d{2}-\d{2}-\d{2}\b', sent_context)
     assert r['mode'] == 'llm' and r['answer'] == 'Your readings changed a little over the record.'
     llm.ask(a101, q)
     assert len(_Provider.requests) == 2                                      # every question goes to the model, as before
@@ -101,7 +116,7 @@ def test_llm_receives_exactly_the_original_prompt(a101, provider, monkeypatch):
 def test_ollama_request_only_adds_keep_alive(a101, provider, monkeypatch):
     monkeypatch.setenv('HEALTHLENS_LLM_PROVIDER', 'ollama')
     monkeypatch.setenv('OLLAMA_HOST', f'http://127.0.0.1:{provider.server_port}')
-    r = llm.ask(a101, 'Is my sleep related to my stress?')
+    r = llm.ask(a101, 'Can you explain my stress history?')
     path, body = _Provider.requests[-1]
     assert path == '/api/chat' and r['mode'] == 'llm'
     assert body['options'] == {'temperature': 0.2} and body['format'] == 'json' and body['stream'] is False

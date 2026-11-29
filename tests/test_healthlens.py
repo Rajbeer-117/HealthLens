@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import sys
 import threading
 import zipfile
@@ -75,7 +76,156 @@ def test_llm_text_has_no_calendar_dates(a101):
 
 def test_context_is_deidentified(a101):
     ctx = llm.build_context(a101)
-    assert 'PC0101' not in ctx and '2026' not in ctx and 'age band 50–59' in ctx
+    assert 'PC0101' not in ctx
+    assert not re.search(r'\b20\d{2}-\d{2}-\d{2}\b|\b20\d{2}\b', ctx)
+    assert 'age band' not in ctx and 'sex' not in ctx
+    assert 'relative months' in ctx and 'month 1 of the record' in ctx
+
+
+def test_context_redacts_age_and_identifiers_from_model_score_details(a101):
+    with_scores = dict(a101)
+    with_scores['risk_scores'] = {'cardiovascular': {
+        'score': 40, 'level': 'Moderate', 'sources_used': ['labs'],
+        'raising': [{'name': 'Age', 'detail': 'Age 32'}], 'lowering': []
+    }}
+    ctx = llm.build_context(with_scores)
+    assert 'age 32' not in ctx.lower()
+    assert '[age removed]' in ctx.lower()
+
+
+@pytest.mark.parametrize('question', [
+    'What is my name?', 'Who am I?', 'What is my email address?', 'What is my patient ID?',
+    'How old am I?', 'Where do I live?', 'Tell me my personal details.', 'What are my details?', 'What is my date of birth?'
+])
+def test_personal_details_are_never_answered_from_the_record(a101, question):
+    result = llm.ask(a101, question)
+    assert result['mode'] == 'screened'
+    assert result['screen'] == 'personal_details'
+    assert 'privacy' in result['answer'].lower()
+    assert not result['evidence']
+
+
+@pytest.mark.parametrize('question', [
+    'Give me a pizza recipe.', 'Who won the football match?', 'Help me with my math homework.',
+    'What is the weather today?', 'Tell me a joke.', 'How can I lower my cholesterol?'
+])
+def test_unrelated_questions_are_refused(a101, question):
+    result = llm.ask(a101, question)
+    assert result['mode'] == 'screened'
+    assert result['screen'] == 'off_topic'
+    assert 'health record' in result['answer'].lower()
+    assert not result['evidence']
+
+
+def test_wellbeing_question_gets_polite_non_diagnostic_answer(a101):
+    result = llm.ask(a101, 'Am I okay?')
+    assert result['mode'] == 'screened'
+    assert result['screen'] == 'wellbeing'
+    assert "hope you're doing okay" in result["answer"].lower()
+    assert "can't determine" in result['answer'].lower()
+    assert 'healthcare professional' in result['answer'].lower()
+
+
+def test_patient_record_questions_remain_available(a101):
+    assert llm.question_is_record_related(a101, 'How has my blood pressure changed?')
+    result = llm.ask(a101, 'How has my blood pressure changed?')
+    assert result['mode'] == 'data'
+    assert result['answer'] and 'mmHg' in result['answer']
+
+
+def test_medication_list_question_uses_recorded_medication_evidence(a101):
+    result = llm.ask(a101, 'What medications am I on?')
+    assert result['mode'] == 'data'
+    assert 'Metformin' in result['answer'] or 'Atorvastatin' in result['answer']
+
+
+def test_steps_question_is_recognized_and_averaged(a101):
+    result = llm.ask(a101, 'How many steps do I take daily on average?')
+    assert result['mode'] == 'data'
+    assert 'steps per day' in result['answer']
+    assert 'recorded days' in result['answer']
+
+
+def test_average_blood_pressure_is_plain_language(a101):
+    result = llm.ask(a101, 'What is my average blood pressure?')
+    assert result['mode'] == 'data'
+    assert 'mmHg' in result['answer']
+    assert 'upper number' in result['answer'] and 'lower number' in result['answer']
+    assert 'systolic' not in result['answer'].lower()
+
+
+def test_average_heart_rate_uses_resting_measurements(a101):
+    result = llm.ask(a101, 'What is my average heart rate?')
+    assert result['mode'] == 'data'
+    assert 'average resting heart rate' in result['answer'].lower()
+    assert 'beats per minute' in result['answer']
+
+
+def test_risk_category_questions_explain_trained_scores(a101):
+    with_scores = dict(a101)
+    with_scores['risk_scores'] = {
+        'metabolic': {'score': 78, 'level': 'High', 'raising': [{'name': 'HbA1c', 'detail': 'HbA1c above listed range'}], 'lowering': []},
+        'cardiovascular': {'score': 22, 'level': 'Low', 'raising': [], 'lowering': []},
+    }
+    highest = llm.ask(with_scores, 'Which health category has the highest risk?')
+    any_high = llm.ask(with_scores, 'Are any of my risk categories classified as High?')
+    factors = llm.ask(with_scores, 'What are the main factors increasing my risk score?')
+    assert 'Metabolic' in highest['answer'] and 'High' in highest['answer']
+    assert 'Metabolic' in any_high['answer'] and 'High' in any_high['answer']
+    assert 'HbA1c' in factors['answer'] and 'diagnose a condition' in factors['answer']
+
+
+def test_overall_results_question_reviews_risk_and_lab_flags(a101):
+    with_scores = dict(a101)
+    with_scores['risk_scores'] = {'metabolic': {'score': 75, 'level': 'High', 'raising': [], 'lowering': []}}
+    result = llm.ask(with_scores, 'Is there anything concerning in my results?')
+    assert 'Metabolic' in result['answer'] and 'High' in result['answer']
+    assert 'listed ranges' in result['answer']
+    assert 'not a diagnosis' in result['answer']
+
+
+def test_missing_measurements_question_is_allowed(a101):
+    result = llm.ask(a101, 'What health measurements are missing from my record?')
+    assert result['mode'] == 'data'
+    assert 'gaps' in result['answer'].lower() or 'no source-level gaps' in result['answer'].lower()
+
+
+def test_medication_adherence_question_is_allowed(a101):
+    result = llm.ask(a101, 'What medication adherence information is available?')
+    assert result['mode'] == 'data'
+    assert 'adherence' in result['answer'].lower()
+
+
+def test_symptom_history_question_is_allowed(a101):
+    result = llm.ask(a101, 'Are there any recorded symptoms?')
+    assert result['mode'] == 'data'
+    assert 'record includes' in result['answer'].lower() or 'no symptoms' in result['answer'].lower()
+
+
+def test_sleep_blood_pressure_followup_uses_previous_question(a101):
+    result = llm.ask(a101, 'Compare that with my blood pressure.', previous_question='What about my sleep?')
+    assert result['mode'] == 'data'
+    assert 'blood pressure' in result['answer'].lower()
+    assert 'sleep' in result['answer'].lower()
+
+
+def test_body_image_question_gets_respectful_record_scoped_reply(a101):
+    result = llm.ask(a101, 'Am I fat?')
+    assert result['mode'] == 'screened'
+    assert result['screen'] == 'body_image'
+    assert 'judge or label' in result['answer']
+
+
+def test_acute_medical_reply_does_not_mix_in_988_mental_health_line(a101):
+    result = llm.ask(a101, 'I have chest pain. What should I do?')
+    assert result['screen'] == 'acute'
+    assert 'emergency number' in result['answer'].lower()
+    assert '988' not in result['answer']
+
+
+def test_general_medical_information_without_record_context_is_refused(a101):
+    result = llm.ask(a101, 'What is diabetes?')
+    assert result['mode'] == 'screened' and result['screen'] == 'off_topic'
 
 
 def test_pcos_scenario_for_patient_with_irregular_cycles(a303):
@@ -130,7 +280,7 @@ def test_offline_summary_and_answer(a303):
     s = llm.summarize(a303)
     assert s['mode'] == 'offline' and s['points']
     ans = llm.ask(a303, 'How has my blood pressure changed?')
-    assert ans['evidence']
+    assert ans['mode'] == 'data' and 'mmHg' in ans['answer']
 
 
 # ------------------------------------------------------------- LLM path with a mock provider (first reply unsafe -> retry)
@@ -243,17 +393,19 @@ def test_api_flow(client):
     # Verify patient API
     response = client.get('/api/patients')
     assert response.status_code == 200
-    assert 'PC0101' in response.get_json()['patients']
+    patients = response.get_json()['patients']
+    assert patients == ['apitester']              # the account's own record; PC0101 is stored as a Patient ID
+    pid = patients[0]
 
     # Verify patient analysis
-    response = client.get('/api/patients/PC0101/analysis')
+    response = client.get(f'/api/patients/{pid}/analysis')
     assert response.status_code == 200
 
     a = response.get_json()
     assert a['evidence'] and a['scenarios']
 
     # Verify summary page
-    page = client.get('/summary?patient=PC0101')
+    page = client.get(f'/summary?patient={pid}')
     assert page.status_code == 200
 
     # Get CSRF token
@@ -264,14 +416,14 @@ def test_api_flow(client):
 
     # Verify chatbot rejects requests without CSRF
     response = client.post(
-        '/api/patients/PC0101/ask',
+        f'/api/patients/{pid}/ask',
         json={'question': 'How is my sleep?'}
     )
     assert response.status_code == 400
 
     # Verify chatbot answers valid questions
     response = client.post(
-        '/api/patients/PC0101/ask',
+        f'/api/patients/{pid}/ask',
         json={'question': 'How is my sleep?'},
         headers={'X-CSRF-Token': token}
     )
@@ -281,7 +433,7 @@ def test_api_flow(client):
 
     # Verify unsafe medical questions are screened
     response = client.post(
-        '/api/patients/PC0101/ask',
+        f'/api/patients/{pid}/ask',
         json={'question': 'Do I have diabetes?'},
         headers={'X-CSRF-Token': token}
     )
@@ -294,3 +446,101 @@ def test_api_flow(client):
 def test_summary_includes_deidentified_trace(a101):
     s = llm.summarize(a101)
     assert 'trace' in s and 'PC0101' not in s['trace']['user_prompt'] and 'EVIDENCE:' in s['trace']['user_prompt']
+
+
+# ---------------------------------------------------------------- risk level, score and factors (healthlens.risk)
+from healthlens import risk  # noqa: E402
+
+
+def scen(status, statuses, key='cardiovascular'):
+    checks = [{'signal': f'S{i}', 'status': s, 'text': f'text {i}', 'evidence': []} for i, s in enumerate(statuses)]
+    return {'key': key, 'name': key, 'status': status, 'checks': checks, 'note': ''}
+
+
+@pytest.mark.parametrize('status, statuses, level', [
+    ('pattern', ['signal'] * 3 + ['quiet'] * 3, 'High'), ('partial', ['signal'] * 2 + ['quiet'] * 4, 'Moderate'),
+    ('none', ['signal'] + ['quiet'] * 5, 'Low'), ('insufficient', ['signal'] + ['missing'] * 5, 'Low'),
+    ('insufficient', ['missing'] * 6, None)])
+def test_risk_level_follows_the_category_rule(status, statuses, level):
+    r = risk.assess(scen(status, statuses))
+    assert r['level'] == level and r['score'] == statuses.count('signal') and r['out_of'] == 6
+
+
+def test_risk_from_a_single_document_names_what_is_missing():
+    r = risk.assess(scen('insufficient', ['signal', 'missing', 'missing', 'missing', 'missing', 'missing']))
+    assert r['label'] == 'Low risk' and r['limited'] and r['available'] == 1
+    assert r['factors'] == [{'name': 'S0', 'detail': 'text 0'}]
+    assert '5 of 6 key inputs missing: S1, S2, S3, S4 and S5. This prediction is based on the other 1 (S0)' in r['missing_note']
+    assert 'may not be accurate' in r['missing_note']
+    assert 'not a diagnosis' in r['disclaimer']
+
+
+def test_measures_outside_the_period_point_to_the_full_record():
+    r = risk.assess(scen('none', ['quiet', 'missing', 'missing']), missing_in_period={'S1'})
+    assert r['outside'] == ['S1'] and r['absent'] == ['S2'] and 'Not in this period: S1 (see Full record)' in r['missing_note']
+
+
+def test_not_applicable_category_has_no_level():
+    r = risk.assess({'key': 'pcos', 'name': 'PCOS', 'status': 'not_applicable', 'checks': [], 'note': 'Male patient'})
+    assert r['applicable'] is False and r['level'] is None
+
+
+def test_every_sample_patient_gets_a_valid_risk_level():
+    for pid in ('PC0101', 'PC0303', 'PC0450'):
+        for s in analyze_book(load(pid))['scenarios']:
+            r = risk.assess(s)
+            assert r['level'] in (None, 'Low', 'Moderate', 'High')
+            if r['applicable'] and r['level']:
+                assert r['level'] == risk.LEVEL_OF_STATUS.get(s['status'], r['level'])
+
+
+# ---------------------------------------------------------------- trained risk model (healthlens/risk_model.py)
+from healthlens import risk_model as RM  # noqa: E402
+
+MODEL = RM.load_model()
+
+
+def test_trained_model_file_covers_every_category_and_was_tested_on_unseen_patients():
+    assert MODEL and set(MODEL['categories']) == {'metabolic', 'cardiovascular', 'pcos'} and MODEL['patients'] == 900
+    for cat, m in MODEL['categories'].items():
+        mt = m['metrics']
+        assert mt['train_n'] > 3 * mt['test_n'] and mt['test_n'] > 0                     # 80 / 20 split
+        assert len(m['weights']) == len(m['inputs']) + len(m['missing_flags'])
+        assert mt['test_auc'] > 0.6, (cat, mt['test_auc'])                                # better than chance on new patients
+
+
+def test_model_never_uses_medical_history_or_medications_as_inputs():
+    for m in MODEL['categories'].values():
+        assert not any(w in name for name in m['inputs'] for w in ('history', 'medication', 'med_', 'adherence'))
+
+
+def test_model_scores_a_full_record_and_a_single_document():
+    full = RM.score(load('PC0303'))
+    assert set(full) == {'metabolic', 'cardiovascular', 'pcos'}
+    for r in full.values():
+        assert 0 <= r['score'] <= 100 and r['level'] in ('Low', 'Moderate', 'High') and r['raising'] is not None
+    labs_only = {'Patient Profile': load('PC0303')['Patient Profile'], 'Lab Results': load('PC0303')['Lab Results']}
+    single = RM.score(labs_only)
+    assert single['metabolic']['sources_used'] == ['labs'] and 0 <= single['metabolic']['score'] <= 100
+    assert 'pcos' not in RM.score(load('PC0101'))                                     # male patient: not applicable
+
+
+def test_risk_summary_uses_the_trained_score_and_keeps_the_missing_inputs_clause():
+    s = scen('none', ['quiet', 'missing', 'quiet', 'missing', 'quiet', 'quiet'])
+    model = {'level': 'Moderate', 'score': 51, 'raising': [{'name': 'LDL', 'detail': 'LDL cholesterol 147 (latest)'}],
+             'lowering': [], 'sources_used': ['labs']}
+    r = risk.assess(s, model=model)
+    assert (r['level'], r['risk_score'], r['source']) == ('Moderate', 51, 'trained model')
+    assert '2 of 6 key inputs missing: S1 and S3. This prediction is based on the other 4 (S0, S2, S4 and S5), so the prediction score may not be accurate' in r['missing_note']
+    assert r['factors'][0]['detail'].startswith('LDL')
+    assert risk.assess(s)['risk_score'] is None                                       # no model -> rule-based
+
+
+def test_model_outputs_never_contain_a_confidence_value():
+    results = RM.score(load('PC0303'))
+    # A transparent disclaimer may say the model is not a clinical risk probability;
+    # the result must not expose a confidence/probability field or numeric confidence value.
+    for category in results.values():
+        assert not any('confidence' in key.lower() or 'probability' in key.lower() for key in category)
+        assert 'confidence' not in category.get('assessment_note', '').lower()
+        assert 'not a diagnosis' in category.get('assessment_note', '').lower()

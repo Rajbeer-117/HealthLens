@@ -227,6 +227,14 @@ def score(book: dict, model: dict | None = None) -> dict[str, dict]:
     for category, m in model['categories'].items():
         if category == 'pcos' and feats.get('female') != 1.0:
             continue
+        # Do not emit a model score when this category has no patient measurements at all.
+        # Age/sex and missingness flags alone are not evidence for a patient-specific score.
+        category_measures = CATEGORY_INPUTS.get(category, [])
+        available_measures = [k for k in category_measures
+                              if not np.isnan(feats.get(f'{k}_last' if SOURCE_OF.get(k) == 'labs' else
+                                                        'cycle_mean' if SOURCE_OF.get(k) == 'cycles' else f'{k}_mean90', np.nan))]
+        if not available_measures:
+            continue
         X, _, _, flag_names = design([feats], m['inputs'], np.array(m['mean']), np.array(m['std']))
         w = np.array(m['weights'])
         z = float(m['bias'] + X[0] @ w)
@@ -242,7 +250,13 @@ def score(book: dict, model: dict | None = None) -> dict[str, dict]:
         raising = [{'name': label(n), 'detail': _describe(n, v)} for c, n, v in contrib if c > 0][:3]
         lowering = [{'name': label(n), 'detail': _describe(n, v)} for c, n, v in contrib[::-1] if c < 0][:2]
         used = sorted({source_of_input(n) for n in m['inputs'] if source_of_input(n) and not np.isnan(feats.get(n, np.nan))})
+        expected = len(category_measures)
         results[category] = {'score': risk_score, 'level': level, 'raising': raising, 'lowering': lowering,
-                             'sources_used': used, 'test_auc': m['metrics']['test_auc'],
+                             'sources_used': used, 'inputs_available': len(available_measures),
+                             'inputs_expected': expected,
+                             'data_completeness_pct': round(100 * len(available_measures) / expected) if expected else 0,
+                             'inputs_missing': [NAMES.get(k, k) for k in category_measures if k not in available_measures],
+                             'assessment_note': 'Preliminary educational model estimate based only on the measurements currently available; not a diagnosis or a clinically validated risk probability.',
+                             'test_auc': m['metrics']['test_auc'],
                              'trained_on': model['trained_on'], 'tested_on': m['metrics']['test_n']}
     return results

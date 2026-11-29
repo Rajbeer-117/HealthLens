@@ -255,63 +255,179 @@ INDICATION_METRICS = [
 def medication_context(rec: PatientRecord, ev: EvidenceRegistry) -> list[dict]:
     meds = rec.sheet('Medication History')
     out = []
-    if meds.empty or 'Start Date' not in meds.columns:
+
+    if meds.empty:
         return out
+
     seen = set()
+
     for _, row in meds.iterrows():
-        start = row.get('Start Date')
         name = str(row.get('Medication', '')).strip()
-        indication = str(row.get('Indication', '')).lower()
-        if pd.isna(start) or not name or name.lower().startswith('no active'):
+
+        if not name or name.lower().startswith('no active'):
             continue
-        base_name = name.split()[0].lower()
-        if base_name in seen:          # a formulation change is not a new start
+
+        medication_id = str(row.get('Medication ID', '')).strip()
+        unique_key = medication_id or name.lower()
+
+        if unique_key in seen:
             continue
-        seen.add(base_name)
-        metrics = next((m for keys, m in INDICATION_METRICS if any(k in indication for k in keys)), [])
+        seen.add(unique_key)
+
+        start_date = pd.to_datetime(row.get('Start Date'), errors='coerce')
+        indication = str(row.get('Indication', '')).strip()
+
+        # Always include the medication record, even when dates are missing.
+        if not name or name.lower().startswith('no active'):
+            continue
+
+        details = [
+            f'Dose: {row.get("Dose")}' if pd.notna(row.get('Dose')) and str(row.get('Dose')).strip() else None,
+            f'Frequency: {row.get("Frequency")}' if pd.notna(row.get('Frequency')) and str(row.get('Frequency')).strip() else None,
+            f'Route: {row.get("Route")}' if pd.notna(row.get('Route')) and str(row.get('Route')).strip() else None,
+            f'Status: {row.get("Status")}' if pd.notna(row.get('Status')) and str(row.get('Status')).strip() else None,
+        ]
+        details = [item for item in details if item]
+
+        description = f'{name} is recorded in Medication History.'
+        if details:
+            description += ' ' + '; '.join(details) + '.'
+
+        eid = ev.add(
+            'medication',
+            description,
+            metric='medication_record',
+            source='Medication History',
+            method='Direct retrieval of the recorded medication entry.'
+        )
+
+        out.append({
+            'medication': name,
+            'dose': str(row.get('Dose', '')).strip(),
+            'frequency': str(row.get('Frequency', '')).strip(),
+            'route': str(row.get('Route', '')).strip(),
+            'status': str(row.get('Status', '')).strip(),
+            'indication': indication,
+            'start': start_date.strftime('%Y-%m-%d') if pd.notna(start_date) else None,
+            'metric': 'record',
+            'label': 'Medication record',
+            'unit': '',
+            'before': None,
+            'after': None,
+            'evidence': eid
+        })
+
+        # Only perform before/after analysis when a valid start date exists.
+        if pd.isna(start_date):
+            continue
+
+        metrics = next(
+            (m for keys, m in INDICATION_METRICS
+             if any(k in indication.lower() for k in keys)),
+            []
+        )
+
         for key in metrics:
             s = rec.series.get(key)
+
             if s is None:
                 continue
-            start = pd.Timestamp(start)
+
             if s.kind == 'daily':
-                before = s.values[(s.dates >= start - pd.Timedelta(days=90)) & (s.dates < start)]
-                after = s.values[(s.dates >= start + pd.Timedelta(days=14)) & (s.dates < start + pd.Timedelta(days=120))]
+                before = s.values[
+                    (s.dates >= start_date - pd.Timedelta(days=90)) &
+                    (s.dates < start_date)
+                ]
+                after = s.values[
+                    (s.dates >= start_date + pd.Timedelta(days=14)) &
+                    (s.dates < start_date + pd.Timedelta(days=120))
+                ]
                 need, window = 14, '90 days before vs days 14–120 after'
             else:
-                before, after = s.values[s.dates < start], s.values[s.dates >= start]
+                before = s.values[s.dates < start_date]
+                after = s.values[s.dates >= start_date]
                 need, window = 1, 'all draws before vs after'
+
             if len(before) < need or len(after) < need:
                 continue
+
             b, a = float(np.mean(before)), float(np.mean(after))
+
             eid = ev.add(
                 'medication',
-                f'{name} started on {D(start)} ({row.get("Indication", "indication not recorded")}). '
-                f'Average {lower_label(s.label)} was {fmt(b, 1)} {s.unit} before and {fmt(a, 1)} {s.unit} after '
-                f'({(a - b) / abs(b) * 100 if b else 0:+.1f}%). Timing alone does not show the medication caused this.',
-                metric=key, source='Medication History + ' + s.sheet,
+                f'{name} started on {D(start_date)} '
+                f'({indication or "indication not recorded"}). '
+                f'Average {lower_label(s.label)} was {fmt(b, 1)} {s.unit} '
+                f'before and {fmt(a, 1)} {s.unit} after. '
+                'Timing alone does not show the medication caused this.',
+                metric=key,
+                source='Medication History + ' + s.sheet,
                 method=f'Mean comparison, {window} the start date.',
-                values={'before': round(b, 2), 'after': round(a, 2), 'n_before': int(len(before)), 'n_after': int(len(after))})
-            out.append({'medication': name, 'start': start.strftime('%Y-%m-%d'), 'metric': key, 'label': s.label,
-                        'unit': s.unit, 'before': round(b, 2), 'after': round(a, 2), 'evidence': eid})
-    # adherence context
+                values={
+                    'before': round(b, 2),
+                    'after': round(a, 2),
+                    'n_before': int(len(before)),
+                    'n_after': int(len(after))
+                }
+            )
+
+            out.append({
+                'medication': name,
+                'start': start_date.strftime('%Y-%m-%d'),
+                'metric': key,
+                'label': s.label,
+                'unit': s.unit,
+                'before': round(b, 2),
+                'after': round(a, 2),
+                'evidence': eid
+            })
+    # Medication adherence context
     adh = rec.sheet('Medication Adherence')
-    if not adh.empty and {'Medication ID', 'Estimated Adherence %'}.issubset(adh.columns):
-        names = dict(zip(meds.get('Medication ID', []), meds.get('Medication', [])))
+
+    if not adh.empty and {
+        'Medication ID', 'Estimated Adherence %'
+    }.issubset(adh.columns):
+
+        names = dict(zip(
+            meds.get('Medication ID', []),
+            meds.get('Medication', [])
+        ))
+
         for mid, grp in adh.groupby('Medication ID'):
-            vals = pd.to_numeric(grp['Estimated Adherence %'], errors='coerce').dropna()
+            vals = pd.to_numeric(
+                grp['Estimated Adherence %'],
+                errors='coerce'
+            ).dropna()
+
             if vals.empty:
                 continue
+
             nm = names.get(mid, mid)
+
             eid = ev.add(
                 'adherence',
-                f'Estimated adherence for {nm} averaged {vals.mean():.0f}% over {len(vals)} monthly estimates '
-                f'(range {vals.min():.0f}–{vals.max():.0f}%; refill or self-report estimates).',
-                metric='adherence', source='Medication Adherence',
-                method='Average of monthly adherence estimates recorded in the workbook.',
-                values={'mean': round(float(vals.mean()), 1), 'months': int(len(vals))})
-            out.append({'medication': str(nm), 'metric': 'adherence', 'label': 'Estimated adherence',
-                        'unit': '%', 'before': None, 'after': round(float(vals.mean()), 1), 'evidence': eid})
+                f'Estimated adherence for {nm} averaged '
+                f'{vals.mean():.0f}% over {len(vals)} monthly estimates '
+                f'(range {vals.min():.0f}–{vals.max():.0f}%).',
+                metric='adherence',
+                source='Medication Adherence',
+                method='Average of monthly adherence estimates.',
+                values={
+                    'mean': round(float(vals.mean()), 1),
+                    'months': int(len(vals))
+                }
+            )
+
+            out.append({
+                'medication': str(nm),
+                'metric': 'adherence',
+                'label': 'Estimated adherence',
+                'unit': '%',
+                'before': None,
+                'after': round(float(vals.mean()), 1),
+                'evidence': eid
+            })
+
     return out
 
 

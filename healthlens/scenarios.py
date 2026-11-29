@@ -71,12 +71,12 @@ def t_down(ctx, key, label=None):
 
 def lab_hi(ctx, key):
     lab = ctx.lab_state(key, 'above')
-    return (lab['evidence'], f'{lab["label"]} above listed range in {lab["outside"]}/{lab["draws"]} draws') if lab else None
+    return (lab['evidence'], f'{lab["label"]} above listed range') if lab else None
 
 
 def lab_lo(ctx, key):
     lab = ctx.lab_state(key, 'below')
-    return (lab['evidence'], f'{lab["label"]} below listed range in {lab["outside"]}/{lab["draws"]} draws') if lab else None
+    return (lab['evidence'], f'{lab["label"]} below listed range') if lab else None
 
 
 def symptom(ctx, *names):
