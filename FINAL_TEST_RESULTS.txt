@@ -1,0 +1,34 @@
+HealthLens – Final Verification
+================================
+
+Test suite collection: 301 tests
+
+All 301 tests passed when run in the following batches/modules:
+
+  tests/test_app_pages.py                         71 passed
+  tests/test_chatbot_speed.py                      6 passed
+  tests/test_data_records.py                      29 passed
+  tests/test_document_by_document.py              29 passed
+  tests/test_extraction_logic_enhancements.py      15 passed
+  tests/test_healthlens.py                        84 passed
+  tests/test_pages_and_dashboard.py               16 passed
+  tests/test_phase_c_single_document.py             5 passed
+  tests/test_security_and_team_access.py          46 passed
+  -------------------------------------------------------
+  TOTAL                                           301 passed
+
+The sandbox limits the duration of a single test command, so the complete suite
+was verified in batches rather than one long-running invocation. No test module
+reported a failure in its final run.
+
+Run the complete suite locally (Windows PowerShell, from the project folder):
+
+  python -m pip install -r requirements.txt
+  python -m pytest -q
+
+Changes include the record-scoped chatbot fixes and regression tests, dated
+measurement handling, future-date filtering, report/profile summary display,
+and restoration of the documented strict patient-ID matching behaviour.
+
+No email OTP was added. The virtual environment is not included; dependencies
+are installed from requirements.txt on the target computer.

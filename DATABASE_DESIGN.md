@@ -12,7 +12,7 @@ The design starts from what is true in this domain. Each table exists because of
 | # | Fact | What follows for the database |
 |---|---|---|
 | 1 | An account belongs to one patient, and the patient uploads their own documents. | Whose record a document belongs to comes from the **account**, from the first upload. The record key is set by the account and never changes. |
-| 2 | A Patient ID printed in a document is a label from whichever lab or clinic made it. One person has a different ID at each lab, and many documents (phone and device exports) have none. | IDs are **facts about documents**, stored in their own table (`patient_identifiers`). They are never the key of the record. A new ID is accepted only when the same name or date of birth shows it is the same person. |
+| 2 | A Patient ID printed in a document is a label from whichever lab or clinic made it. One person has a different ID at each lab, and many documents (phone and device exports) have none. | IDs are **facts about documents**, stored in their own table (`patient_identifiers`). They are never the key of the record. A different Patient ID is rejected for a patient account even if name or DOB appears to match; multiple IDs in one file are rejected. |
 | 3 | Name, sex and date of birth identify the patient. They come from the documents, and the first document that states each one sets it for the record. | They are stored with their **source document** (`patient_attributes`). |
 | 4 | A document is evidence: the file stays exactly as uploaded. | `documents` keeps the original file and its fingerprint. Everything extracted from it points back to it, so deleting a document removes exactly what it contributed. |
 | 5 | A measurement is one fact: this patient had this value, at this time, according to this document. When it was measured is not when it was uploaded. | `observations`: one row per measurement, with `measured_at` and the source `document_id`. |
@@ -64,8 +64,8 @@ Implemented in `healthlens/record_rules.py` (pure functions) and `ingest()` in `
 |---|---|
 | File can't be used (corrupt, empty, password-protected, wrong type, too large) | **Rejected**, with the reason |
 | Shows a different **name, sex or date of birth** than the record, an age that doesn't fit the date of birth, or period data while the record is male | **Rejected**: "note.txt lists name Jane Doe, but 01_lab_report_2025-09-25.pdf says Maya Patel. Not added." |
-| Shows a Patient ID **not seen on this record before**, and neither the name nor the date of birth matches | **Rejected**: "… shows Patient ID PC0999, but your record has PC0303 and the document does not show the same name or date of birth. Not added." |
-| Shows a new Patient ID with the **same name or date of birth** (another lab's number) | **Accepted**, and the new ID is stored |
+| Shows a Patient ID **not seen on this record before** | **Rejected** as a patient-ID mismatch, even if name or DOB appears to match |
+| Contains **more than one distinct Patient ID** | **Rejected** before any values are stored |
 | No Patient ID, a known ID, or the first document | **Accepted** |
 | Contains impossible single readings (glucose 9000 mg/dL, a reading dated in the future) | **Accepted without those readings**; the Documents page says how many were left out |
 | No readable health values (e.g. a scanned PDF without text) | **Stored only**, so it can be downloaded |

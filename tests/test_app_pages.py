@@ -479,12 +479,23 @@ def test_chat_answers_and_screens_unsafe_questions(patient_client):
     token = csrf(client)
     h = {'X-CSRF-Token': token}
     a = client.post('/api/patients/PC0101/ask', headers=h, json={'question': 'How has my blood pressure changed?'}).get_json()
-    assert a['answer'] and a['mode'] == 'offline'
+    assert a['answer'] and a['mode'] == 'data'
     d = client.post('/api/patients/PC0101/ask', headers=h, json={'question': 'Do I have diabetes?'}).get_json()
     assert d['mode'] == 'screened' and 'cannot diagnose' in d['answer']
     assert client.post('/api/patients/PC0101/ask', headers=h, json={'question': 'hi'}).status_code == 400
     assert client.post('/api/patients/PC0101/ask', headers={'X-CSRF-Token': 'nope'}, json={'question': 'How is my sleep?'}).status_code == 400
     assert client.post('/api/patients/NOPE/ask', headers=h, json={'question': 'How is my sleep?'}).status_code == 404
+
+
+def test_chat_followup_can_compare_previous_health_topic(patient_client):
+    client = patient_client
+    token = csrf(client)
+    response = client.post('/api/patients/PC0101/ask', headers={'X-CSRF-Token': token},
+                           json={'question': 'Compare that with my blood pressure.',
+                                 'previous_question': 'What about my sleep?'})
+    assert response.status_code == 200
+    answer = response.get_json()['answer'].lower()
+    assert 'sleep' in answer and 'blood pressure' in answer
 
 
 def test_chat_is_scoped_to_the_signed_in_users_uploads(client):

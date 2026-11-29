@@ -305,7 +305,7 @@ def system_stats(conn):
     chats = conn.execute('SELECT mode, total_ms, cached FROM chat_metrics').fetchall()
     times = [r['total_ms'] for r in chats if r['total_ms'] is not None]
     ai_times = [r['total_ms'] for r in chats if r['mode'] == 'llm' and not r['cached'] and r['total_ms'] is not None]
-    modes = {m: sum(1 for r in chats if r['mode'] == m) for m in ('llm', 'fallback', 'offline', 'screened')}
+    modes = {m: sum(1 for r in chats if r['mode'] == m) for m in ('llm', 'data', 'fallback', 'offline', 'screened')}
     s['chat'] = {'questions': len(chats), 'avg': _secs(sum(times) / len(times)) if times else '—',
                  'median': _secs(_percentile(times, 50)), 'p90': _secs(_percentile(times, 90)), 'slowest': _secs(max(times) if times else None),
                  'ai_avg': _secs(sum(ai_times) / len(ai_times)) if ai_times else '—',
@@ -716,8 +716,8 @@ def account_record_key():
 
 def check_document(name, raw):
     ext=Path(name).suffix.lower()
-    if len(raw)>MAX_DOC: raise ValueError(f'{name}: files must be 15 MB or smaller.')
-    if not raw: raise ValueError(f'{name}: the file is empty.')
+    if len(raw)>MAX_DOC: raise ValueError(f'{name} could not be uploaded because it is larger than the 15 MB file limit. Please choose a smaller file.')
+    if not raw: raise ValueError(f'{name} appears to be empty, so HealthLens could not read it. Please choose a file that contains information.')
     def docx():
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as z: return 'word/document.xml' in z.namelist()
@@ -776,6 +776,8 @@ def ingest(name, raw, origin):
     extracted = []
     for item_name, data in items:
         ex = extract(item_name, data)
+        if ex.identity_conflict:
+            raise ValueError(f'{item_name}: {ex.identity_conflict}. Not accepted into any patient record.')
         left_out = record_rules.drop_implausible(ex.sheets)      # impossible single readings; the rest is kept
         if left_out:
             ex.note = (ex.note.rstrip('. ') + '. ' if ex.note else '') + \
@@ -1145,7 +1147,7 @@ def health_flags_v2(analysis):
         if f['state'] == 'within': continue
         flags.append({'key': f['metric'], 'metric': f['label'], 'value': f'{f["latest"]:g}', 'unit': f['unit'], 'date': f['date'],
                       'reference': f['reference'], 'severity': 'Review',
-                      'message': f'Latest result is {f["state"]} the reference range listed in the workbook ({f["outside"]} of {f["draws"]} draws outside). Discuss with a qualified clinician; interpretation depends on your health context.'})
+                      'message': f'This result is outside the usual range shown in your report. A single result does not tell the whole story; discuss it with your healthcare professional.'})
     for key, (low, high) in VITAL_RULES.items():
         c = analysis['charts'].get(key)
         if not c or not c['points']: continue
@@ -1272,6 +1274,13 @@ def document_summary(doc_id):
     category = request.args.get('category', 'all')
     if category not in CATEGORY_KEYS: category = 'all'
     book = merge_workbooks(patient_documents(session['uid'], pid, doc_id))
+    with db() as conn:
+        raw_rows = conn.execute('SELECT sheet, record_date, data FROM health_records WHERE user_id=? AND patient_code=? AND document_id=? ORDER BY id',
+                                (session['uid'], pid, doc_id)).fetchall()
+    extracted_records = []
+    for rr in raw_rows:
+        try: extracted_records.append({'sheet': rr['sheet'], 'date': rr['record_date'], 'data': json.loads(rr['data'])})
+        except (TypeError, json.JSONDecodeError): pass
     whole, _ = get_analysis(pid, 'all', patients)
     if 'Patient Profile' in whole:                       # age and sex belong to the patient, not to one report
         book['Patient Profile'] = whole['Patient Profile']
@@ -1286,7 +1295,7 @@ def document_summary(doc_id):
                                (session['uid'], pid)).fetchone()[0]
     ctx = summary_context(book, analysis, model_scores, category)
     return render_template('summary.html', patients=ids, selected=pid, empty=False, report=dict(row), reports=reports,
-                           here='document_summary', here_args={'doc_id': doc_id},
+                           patient_ids=patient_ids_shown(pid), extracted_records=extracted_records, here='document_summary', here_args={'doc_id': doc_id},
                            span='all', span_label='This report', spans={}, **ctx)
 
 @app.route('/summary')
@@ -1323,6 +1332,11 @@ def profile():
     with db() as conn:
         known = known_facts(conn, selected or account_record_key())
     ctx['details'] = {k: {'value': v.value, 'confirmed': v.confirmed, 'source': v.source} for k, v in known.items()}
+    ctx['field_sources'] = {
+        'Name': known['name'].source if 'name' in known and not known['name'].confirmed else '',
+        'Sex': known['sex'].source if 'sex' in known and not known['sex'].confirmed else '',
+        'Date of Birth': known['birth_date'].source if 'birth_date' in known and not known['birth_date'].confirmed else '',
+    }
     ctx['patient_ids'] = patient_ids_shown(selected) if selected else []
     if selected:
         book, _ = get_analysis(selected, patients=patients)
@@ -1389,8 +1403,14 @@ def document_delete(doc_id):
     old = legacy_path(row)                         # a copy left on disk by an older version, if any
     if old: old.unlink(missing_ok=True)
     with db() as conn:
-        conn.execute('DELETE FROM documents WHERE id=? AND user_id=?', (doc_id, session['uid']))
+        # Remove the document's extracted facts while the document metadata is still available,
+        # then remove the file record. Both operations are in the same transaction.
         forget_document_facts(conn, doc_id, row['patient_id'])
+        conn.execute('DELETE FROM documents WHERE id=? AND user_id=?', (doc_id, session['uid']))
+    # Cached workbook/analysis/risk snapshots can outlive the source upload. Invalidate all
+    # cached results for this user so the next request is rebuilt from remaining documents.
+    for key in [k for k in _analysis_cache if k.startswith(f'u{session["uid"]}:')]:
+        _analysis_cache.pop(key, None)
     message = f'Deleted {row["original_name"]}.'
     if row['kind'] == 'patient':
         for key in [k for k in _analysis_cache if k.startswith(f'u{session["uid"]}:{row["patient_id"]}:')]: _analysis_cache.pop(key, None)
@@ -1421,15 +1441,22 @@ def api_analysis(pid):
 def api_observations(pid):
     """Every measurement on the record, one row each, with the document it came from. ?measure=ldl filters."""
     if pid not in user_patients(): return jsonify({'error': 'Patient not found'}), 404
-    base = ('SELECT o.measure_code, m.name, o.value, o.unit, o.measured_at, o.ref_low, o.ref_high, d.original_name '
+    # Keep one identical measurement in the query result even when two uploaded documents repeat it.
+    # Distinct values on the same date remain separate (e.g. morning and evening BP readings).
+    base = ('SELECT o.measure_code, m.name, o.value, o.unit, o.measured_at, o.ref_low, o.ref_high, '
+            'GROUP_CONCAT(DISTINCT d.original_name) AS source_documents '
             'FROM observations o JOIN measures m ON m.code = o.measure_code JOIN documents d ON d.id = o.document_id '
-            'WHERE o.user_id=? AND o.patient_code=? AND (? = \'\' OR o.measure_code = ?) ORDER BY o.measure_code, o.measured_at')
+            'WHERE o.user_id=? AND o.patient_code=? AND (? = \'\' OR o.measure_code = ?) '
+            'GROUP BY o.measure_code, o.value, o.unit, o.measured_at, o.ref_low, o.ref_high '
+            'ORDER BY o.measure_code, o.measured_at')
     measure = request.args.get('measure', '')
     with db() as conn:
         rows = conn.execute(base, (session['uid'], pid, measure, measure)).fetchall()
     return jsonify({'observations': [{'measure': r['measure_code'], 'name': r['name'], 'value': r['value'], 'unit': r['unit'],
                                       'measured_at': r['measured_at'], 'ref_low': r['ref_low'], 'ref_high': r['ref_high'],
-                                      'document': r['original_name']} for r in rows]})
+                                      'document': (r['source_documents'] or '').split(',')[0],
+                                      'documents': (r['source_documents'] or '').split(',')}
+                                     for r in rows]})
 
 def record_chat_time(pid, result):
     """Store how long the chatbot took (no question text, no health values)."""
@@ -1448,11 +1475,16 @@ def api_ask(pid):
     t0 = time.perf_counter()
     body = request.get_json(silent=True) or {}
     question = str(body.get('question', '')).strip()
+    previous_question = str(body.get('previous_question', '')).strip()[:300]
     if not 3 <= len(question) <= 500: return jsonify({'error': 'Ask a question between 3 and 500 characters.'}), 400
-    _, analysis = get_analysis(pid)
+    # Chat questions refer to the full patient record, not the dashboard's selected date span.
+    _, analysis = get_analysis(pid, 'all')
     if analysis is None: return jsonify({'error': 'Patient not found'}), 404
+    # Include the same trained-model scores shown on Summary so the assistant can explain them.
+    analysis = dict(analysis)
+    analysis['risk_scores'] = trained_scores(pid)
     analysis_ms = int((time.perf_counter() - t0) * 1000)
-    result = llm.ask(analysis, question)
+    result = llm.ask(analysis, question, previous_question=previous_question)
     result.setdefault('timing', {})
     result['timing'].update(analysis_ms=analysis_ms, total_ms=int((time.perf_counter() - t0) * 1000))
     llm.audit(session['uid'], pid, 'ask', result)

@@ -2,13 +2,13 @@
 
 **COMP 8967 Internship Project I · University of Windsor · Group 7**
 **Business partner:** PranaChain (Abhishek Chakrala, Founder) · **Instructor:** Dr. Kalyani Selvarajah
-**Team:** Rabiya Javed Farooq (AI Lead) · Haya Shah (Frontend & Validation) · Rajbeer Kaur Dutta (Data) · Babita Oli (Backend)
+**Team:** Rabiya Javed Farooq (AI & Pattern Detection) · Haya Nimeshkumar Shah (Frontend, Visualization & Validation) · Rajbeer Kaur Dutta (Data Processing & Analytics) · Babita Oli (Backend & System Integration). See [Team and file ownership](#16-team-and-file-ownership).
 
 HealthLens connects a patient's labs, daily vitals, wearable data, medications, symptoms and menstrual cycles over time.
 It finds patterns across several signals and explains them in plain language using a **Large Language Model (LLM)**.
-It **never diagnoses**, never gives risk scores, and never tells anyone to change medication.
+It **never diagnoses** and never tells anyone to change medication. The Summary page shows an **educational risk score** per category from a model trained on the provided data (section 14), labelled as not a diagnosis; the chatbot itself does not give risk scores or predictions.
 
-> Synthetic data only · Academic proof of concept · Not a medical device
+> Provided training data only (a mix of synthetic and real records) · Academic proof of concept · Not a medical device
 
 > **Setup and run steps:** see [`HOW_TO_RUN.txt`](HOW_TO_RUN.txt). The quickest way is to double-click `run_with_llm.bat`.
 
@@ -28,7 +28,9 @@ It **never diagnoses**, never gives risk scores, and never tells anyone to chang
 11. [REST API](#11-rest-api)
 12. [Testing and validation](#12-testing-and-validation)
 13. [Code map](#13-code-map)
-14. [Limitations and next steps](#14-limitations-and-next-steps)
+14. [Documents uploaded one by one, and risk levels](#14-documents-uploaded-one-by-one-and-risk-levels)
+15. [Limitations and next steps](#15-limitations-and-next-steps)
+16. [Team and file ownership](#16-team-and-file-ownership)
 
 ---
 
@@ -66,7 +68,7 @@ The LLM never looks at raw data and never decides what is important. It only exp
                     └────────────────────┘
 ```
 
-**Stack:** Python 3 · Flask · pandas / NumPy · SQLite (user accounts) · HTML/CSS/JavaScript · Chart.js.
+**Stack:** Python 3 · Flask · pandas / NumPy · SQLite (local file `users.sqlite3`) · HTML/CSS/JavaScript · Chart.js.
 The LLM is called over HTTP using Python's standard library (`urllib`), so no AI SDK has to be installed.
 
 ---
@@ -237,17 +239,20 @@ Login is required. POST requests need the `X-CSRF-Token` header that the page pr
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/patients?source=demo` | Patient list |
+| GET | `/api/patients` | The signed-in user's uploaded patients |
 | GET | `/api/patients/<id>/analysis` | Full engine output (evidence, trends, scenarios, timeline…) |
-| POST | `/api/patients/<id>/ask` | Chatbot answer to `{"question": "...", "source": "demo"}` |
+| GET | `/api/patients/<id>/observations` | Every measurement on the record, one row each, with its source document (`?measure=ldl` filters) |
+| POST | `/api/patients/<id>/ask` | Chatbot answer to `{"question": "..."}`, with a `timing` breakdown. Always uses the full record |
 
-The pages are `/summary`, `/profile` and `/documents` (`/dashboard` redirects to `/summary`). Documents are handled by `POST /documents/upload`, `POST /documents/drive`, `GET /documents/<id>/download` and `POST /documents/<id>/delete`, all of which are limited to the signed-in user's own files.
+The pages are `/summary`, `/profile` and `/documents` (`/dashboard` redirects to `/summary`). `/` opens the sign-in page, or after sign-in the Summary page (team members go to `/admin`). Documents are handled by `POST /documents/upload`, `POST /documents/drive`, `GET /documents/<id>/summary` (one report on its own), `GET /documents/<id>/download` and `POST /documents/<id>/delete`. All are limited to the signed-in user's own data.
+
+Team-only pages: `GET /admin` (system dashboard and audit events) and `POST /admin/team` (give or remove team access, confirmed with the team member's own password). Patients get "not found" for both. Setup: `ADMIN_SETUP.txt`.
 
 ---
 
 ## 12. Testing and validation
 
-- **`python -m pytest -q`** runs **40 automated tests**:
+- **`python -m pytest -q`** runs **301 automated tests** across 9 test files (results: `FINAL_TEST_RESULTS.txt`):
   - the statistics;
   - that every insight points to real evidence;
   - that the LLM context contains no patient ID or dates;
@@ -255,8 +260,19 @@ The pages are `/summary`, `/profile` and `/documents` (`/dashboard` redirects to
   - question screening;
   - a **mock LLM** that first replies unsafely, to show the retry fixes it;
   - fallback when the LLM is unreachable;
-  - the API and CSRF checks.
-- **`python validate_scenarios.py`** runs the engine on all 900 synthetic patients and writes `validation/validation_summary.md`.
+  - the API and CSRF checks;
+  - the final-demo changes (database storage, no demo data, Review button, chatbot timing, team dashboard and team access, SQL injection).
+  - documents uploaded one by one: reading lab reports (PDF/Word/CSV, unit conversion, misread values), building the record document by document, risk levels.
+
+  | Owner | Test files | Tests |
+  |---|---|---|
+  | Babita | `test_app_pages.py`, `test_security_and_team_access.py`, shared set-up `conftest.py` | 117 |
+  | Rajbeer | `test_data_records.py`, `test_document_by_document.py`, `test_extraction_logic_enhancements.py`, `test_phase_c_single_document.py` | 78 |
+  | Rabiya | `test_healthlens.py`, `test_chatbot_speed.py` | 90 |
+  | Haya | `test_pages_and_dashboard.py` | 16 |
+
+  Counts include parametrized cases, as reported by pytest.
+- **`python validate_scenarios.py`** runs the engine on all 900 provided patients and writes `validation/validation_summary.md`.
 
   It also checks the scenarios against recorded medical history. This is a consistency check, not a measure of accuracy, and the recorded history is never used to compute the scenarios:
 
@@ -282,30 +298,63 @@ healthlens/
   scenarios.py            metabolic / cardiovascular / PCOS multi-signal checks
   evidence.py             evidence format (E1…En); dashboard vs de-identified rendering
   timeline.py             unified timeline
-  data.py                 workbook cleaning and time series
-templates/                summary.html, profile.html, documents.html, app_base.html (frame + chatbot), login/register
-static/js/                charts.js (trend charts), chat.js (chatbot), documents.js (upload page)
+  data.py                 workbook cleaning, time series, combining a patient's documents (merge_workbooks)
+  extract.py              reads values out of each uploaded document (PDF/Word/CSV/Excel/photo)
+  risk.py                 risk level, risk score, risk factors and missing inputs per category
+  risk_model.py           the trained risk model (inputs, scoring, explanation); weights in risk_model.json
+  record_rules.py         which documents are accepted, asked about or rejected; impossible readings; observations
+templates/                summary.html, profile.html, documents.html, admin.html (team dashboard), app_base.html (frame + chatbot),
+                            login/register, partials (_header, _chat, _category_panel, _patient_bar)
+static/js/                charts.js (trend charts), chat.js (chatbot), documents.js (upload page), register.js (sign-up form)
 tests/                    pytest suite (includes a mock LLM server)
 validate_scenarios.py     900-patient validation
+train_risk_model.py       trains and tests the risk model on the 900 patients
+sample_documents/         8 single documents for one synthetic patient, to upload one by one
+DOCUMENT_UPLOADS.txt      document-by-document uploads, accept / reject rules (name, Patient ID, sex, date of birth), risk levels
+DATABASE_DESIGN.md        database tables, keys and the reasoning behind them
+ADMIN_SETUP.txt           how to give the first team member access to /admin
+FINAL_TEST_RESULTS.txt    final test run: 301 tests by file
 run_with_llm.bat          one-click start with Ollama (Windows)
 .env.example              LLM configuration template
 ```
 
-`patient_data.zip` (synthetic course data) is not stored in this public repository. Place it next to `app.py`.
+`patient_data.zip` (the business partner's training data) is not stored in this public repository. Place it next to `app.py`.
 
 ---
 
-## 14. Limitations and next steps
+## 14. Documents uploaded one by one, and risk levels
+
+Patients upload documents one at a time (a lab report, a blood-pressure export, a visit note). Each one is read in the back end (`healthlens/extract.py`), its readings are saved in `health_records` linked to the patient and the document, and the analysis combines all of them. The Summary page shows a **risk score (0–100), risk level and risk factors** for each category, even from one document, and names the missing inputs ("2 of 6 key inputs are missing, so this score may not be accurate").
+
+**Trained model.** The risk score comes from one logistic-regression model per category, **trained on the business partner's 900 patient workbooks** (`train_risk_model.py`): inputs are measurements only (never medical history or medications), the answer key is the recorded medical history, 80% of patients train and 20% test. Test AUC on unseen patients: metabolic 0.82, cardiovascular 0.92 (the old hand-made rules: 0.72 and 0.59); women's health 1.00 but with only 3 test patients with PCOS, so not reliable. No confidence or uncertainty value is shown, as the business partner asked. Report: `validation/risk_model_report.md`. Details and the sample documents: `DOCUMENT_UPLOADS.txt`; database design: `DATABASE_DESIGN.md`.
+
+## 15. Limitations and next steps
 
 - Small local models (e.g. `llama3.2`, 3B) sometimes fail the checks and fall back. Larger models (`qwen2.5:7b`, Claude, Gemini) follow the rules more reliably.
 - Guardrails use pattern rules. A second "LLM-as-judge" check could catch subtler phrasing.
-- The thresholds are demonstration heuristics, not clinical cut-offs. The cardiovascular scenario separates patients weakly on this synthetic data and needs refinement.
-- The data is synthetic. Authentication is for a demo only: there is no patient-level authorization, rate limiting or encryption at rest.
+- The thresholds are demonstration heuristics, not clinical cut-offs. The cardiovascular scenario separates patients weakly on the provided data; the trained risk model (section 14) improves on it.
+- The provided data is a mix of synthetic and real records (business partner). The chatbot runs a local model (Llama 3.2 via Ollama), so no health data leaves the computer; a cloud LLM should be HIPAA-compliant, as the business partner recommended. Authentication is for a demo only: there is no patient-level authorization, rate limiting or encryption at rest.
 - Next: multi-turn chat memory, clinician vs patient explanation modes, LLM evaluation on a labelled set of answers, and integration with PranaChain's EHR APIs.
 
 
 ## Update: category panel and 3-month data span
 
 - **Left panel on the Summary page:** the 3 categories (**Metabolic**, **Cardiovascular**, **Women's health (PCOS)**) plus *All measures*. Each shows its status (e.g. "Some related signals", "2 of 6 signal groups"). Clicking a category shows its signal checks and filters the key readings, flags and charts to that category's measures.
-- **3-month data span:** by default, the analysis (summary, categories, charts and the chatbot) uses only the **latest 3 months** of each record. A *Last 3 months / Full record* switch in the panel changes it, and the choice is remembered. Profile and medical history always show the full record.
+- **3-month data span:** by default, the analysis (summary, categories and charts) uses only the **latest 3 months** of each record. The chatbot always uses the full record. A *Last 3 months / Full record* switch in the panel changes it, and the choice is remembered. Profile and medical history always show the full record.
 - Code: `healthlens/data.py` (`trim_book`), `healthlens/engine.py` (`analyze_book(book, months=3)`), `app.py` (`CATEGORIES`, `SPANS`, `summary()`), `templates/_category_panel.html`, `templates/summary.html`, `static/css/style.css`; tests in `tests/test_app_pages.py`.
+
+---
+
+## 16. Team and file ownership
+
+Each file has one owner. The parts connect through `app.py`.
+
+| Member | Role | Main files |
+|---|---|---|
+| **Rajbeer Kaur Dutta** | Data Processing & Analytics | `healthlens/data.py`, `extract.py`, `record_rules.py`, `timeline.py`, `sample_documents/`, `validation/make_sample_documents.py`, `validation/validation_results.csv`, `validation/validation_summary.md`, `DOCUMENT_UPLOADS.txt` |
+| **Rabiya Javed Farooq** | AI & Pattern Detection | `healthlens/analysis.py`, `engine.py`, `evidence.py`, `llm.py`, `risk.py`, `risk_model.py`, `risk_model.json`, `scenarios.py`, `train_risk_model.py`, `validate_scenarios.py`, `validation/risk_model_report.md` |
+| **Babita Oli** | Backend & System Integration | `app.py` (routes, sign-in, database, uploads, Google Drive import, team dashboard, REST API), `healthlens/__init__.py`, `requirements.txt`, `.env.example`, `run_with_llm.bat`, setup and design docs |
+| **Haya Nimeshkumar Shah** | Frontend, Visualization & Validation | `templates/`, `static/css/style.css`, `static/js/`, `static/vendor/` (Chart.js) |
+
+How the parts connect: `app.py` calls Rajbeer's extraction and record functions and Rabiya's analysis and chatbot services, then passes the results to Haya's templates and scripts. Test files by owner are listed in section 12.
+

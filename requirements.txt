@@ -5,3 +5,7 @@ openpyxl>=3.1,<4
 pypdf>=4.0,<7          # reads text from uploaded PDF lab reports
 # Tests only (optional)
 pytest>=8
+
+pytesseract>=0.3.13
+Pillow>=10.0
+PyMuPDF>=1.24

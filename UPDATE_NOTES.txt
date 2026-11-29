@@ -1,0 +1,178 @@
+HealthLens final-demo update
+
+1. Sign-up: the password rules list was removed from the page. The same rules are still
+   checked on the server (10-128 characters, upper and lower case, a number, a symbol);
+   a clear message appears only if a password does not meet them.
+2. Database storage: uploaded files are now stored inside users.sqlite3 (not in
+   local_uploads), together with each user's last viewed patient and data span, and the
+   session key. The same account shows the same files and report on any computer that
+   uses this app and database, and sign-ins survive an app restart. Files already saved in
+   local_uploads by the previous version are moved into the database automatically the
+   first time their owner opens a page.
+3. No demo data: new accounts start empty and see a welcome message pointing to the
+   Documents page. After uploading, the analysed report opens at every later sign-in.
+   patient_data.zip is still used by the automated tests and validate_scenarios.py only.
+4. Recent flags: each card shows the measure, value and reference range; the explanation
+   opens from a "Review" button.
+5. Chatbot: the AI prompts, guardrails and answers are exactly as before (verified against the previous
+   code). Only speed-related settings were added: the local Ollama model is pre-loaded when a page opens
+   and kept in memory for 30 minutes, so answers no longer wait for the model to load. Every answer shows
+   "Answered in X s"; each response time is stored in the chat_metrics table and shown on the System
+   dashboard (no question text stored).
+
+6. Team-only System dashboard (replaces the Admin page): patients see no admin link, and /admin
+   returns "page not found" for them. Team members sign in normally, use the app like any patient,
+   and get an extra "System dashboard" tab: registered users, users who signed in, sign-ins and failed
+   sign-ins, users with records, uploads and storage, a 14-day activity chart, chatbot response times
+   (average, median, 90%, slowest, AI vs template vs safety replies), recent users and the activity log.
+   No health readings or chatbot questions are shown. The first team member is set on the server
+   (python app.py --make-admin USERNAME). After that, team members give or remove each other's access
+   in the dashboard's Team access section, confirming with their own password; each change is logged
+   and nobody can remove their own access (see ADMIN_SETUP.txt).
+   Team access is stored in its own table (team_admins), separate from patient accounts; an older
+   users.is_admin flag is moved there automatically. After signing in, team members land on the
+   System dashboard and patients on their Summary. /admin shows "page not found" to everyone else.
+7. Security: every database query passes values separately from the SQL (? placeholders), and tests
+   try common SQL-injection inputs on sign-in, sign-up, addresses and the chatbot.
+8. Database warning fixed: the previous version left SQLite connections open after each request
+   ("ResourceWarning: unclosed database"). Every connection now closes as soon as its work is saved
+   (or undone on an error). The test run shows no warnings.
+
+9. Sign-up and sign-in keep what was typed: a password mistake is caught in the browser before the form is
+   sent (static/js/register.js), so the page does not reload and nothing is cleared. If the server finds a
+   problem (for example, the username is taken), the username and email stay filled in; passwords are never
+   sent back. A wrong sign-in password keeps the username. The server still checks every rule.
+
+10. (An optional shared online PostgreSQL database was added here and later removed: everything is stored
+    in the local file users.sqlite3.)
+11. System dashboard: Team access is one table of all accounts with a Grant or Revoke button per row;
+    the password is asked in a pop-up and the result is shown as a message in the section. The intro
+    sentence under the title was removed; the page shows where data is stored.
+12. Times on the dashboard, Documents and Profile pages are shown in the computer's local time (stored
+    in UTC, the usual practice). The activity chart counts days in local time.
+13. Phones: the top menu scrolls sideways instead of making the page wider than the screen.
+
+14. Documents uploaded one by one (business-partner feedback): every upload is read in the back end
+    (healthlens/extract.py): PDF / Word / text lab reports and visit notes, CSV exports from blood-
+    pressure monitors, fitness and period trackers, partial or full Excel workbooks, and photos when OCR
+    is installed. Lab names in common variants and Canadian SI units (mmol/L...) are converted. A value is
+    only recorded if its unit and size are possible. Each document joins the record named by the Patient
+    ID inside it (not the file name), or the account's own record.
+15. Database built document by document: new tables patients and health_records (every reading, linked to
+    its document). The analysis combines all of a patient's documents; deleting one recalculates the rest;
+    the same file is not stored twice. Older uploads are converted automatically. See DOCUMENT_UPLOADS.txt.
+16. Risk level, risk score and risk factors for each category (healthlens/risk.py), even from a single
+    document, with the missing measures named. The Documents page groups documents by record and says
+    what was found in each. Samples to try: sample_documents/.
+17. Trained risk model (business partner: "the dataset is to train your model"): train_risk_model.py
+    trains one model per category on the 900 workbooks (80% train / 20% test, measurements only as inputs,
+    recorded history as the answer). Test AUC: metabolic 0.82, cardiovascular 0.92
+    (old rules 0.72 / 0.59). The Summary page shows its risk score, level and the
+    measures that raised it, plus "N of M key inputs missing: ... so the prediction score may not be
+    accurate". No confidence score. Report: validation/risk_model_report.md.
+18. Wording: the provided data is described as a mix of synthetic and real records (business partner).
+19. One account = one patient: a patient account's first document sets its record; later documents must
+    have the same Patient ID (or none), and a document for another patient is refused with a message, so
+    no patient selector appears for patients. Team accounts may still hold several records for testing.
+20. Shorter screens: explanation text removed from Summary, Documents and Profile (the team explains it
+    in the presentation). Kept: risk score and level, risk factors, "N of M key inputs missing: ... This prediction
+    is based on the other ..., so the prediction score may not be accurate", checks, flags with reference ranges, trends, and the disclaimer.
+    "Missing" now counts only inputs never uploaded (readings outside the 3-month view are not missing).
+21. Only this patient's documents are added: exports that carry a Patient ID (the sample CSVs now do) are
+    checked like reports; period data or a different sex is refused for a male record; a document whose
+    values are all already in the record (e.g. a re-saved copy) is reported as "already uploaded".
+    train_risk_model.py reads the workbooks one at a time on Windows (no memory error) and shows progress.
+22. Each report has its own summary: Documents -> View opens the Summary page built from that report only
+    (risk score per category with its missing inputs, flags with reference ranges, charts). The Summary page
+    stays the combined record of all reports ("All N reports combined"). Women's health for a female patient
+    without cycle data is scored from her other documents with cycle data named as missing (Not applicable
+    is now only for male records).
+
+Tests: python -m pytest -q  (242 tests). The tests for the changes above are split by team role:
+  tests/test_data_records.py              Rajbeer  records stored in the database, other-computer sign-in, migration
+  tests/test_chatbot_speed.py             Rabiya   chatbot timing, prompt unchanged, model kept loaded
+  tests/test_healthlens.py                Rabiya   analysis engine, risk levels, trained risk model
+  tests/test_security_and_team_access.py  Babita   password rules, roles, team access, SQL injection, connections
+  tests/test_document_by_document.py      Babita   patient record rules: accept / ask / reject, confirmed details, deletes
+  tests/test_pages_and_dashboard.py       Haya     welcome message, Review button, patient selector, dashboard pages
+  tests/conftest.py                       shared   test set-up used by the four files above
+
+--------------------------------------------------------------------------------
+
+HealthLens dashboard + documents + admin update
+
+Dashboard:
+- Latest values no longer show recorded dates or "No consistent trend".
+- Rising/Falling labels remain only for sustained trends from the analysis engine.
+- Trends displays one selected chart, without the mini-chart gallery.
+
+Documents:
+- Shorter upload explanation.
+- Excel workbooks and ZIPs of workbooks are analysed; supported PDFs, DOCX, TXT, CSV, PNG, JPG are stored only.
+- The file library separates analysed workbooks from supporting files.
+- Existing size limits and upload processing remain unchanged.
+
+Admin:
+- Protected /admin dashboard with user/file/event counts, recent users and paginated event log.
+- Activity logging for new registrations, successful/failed sign-ins, sign-outs, uploads, and file deletions.
+- Create an admin account using the instructions in ADMIN_SETUP.txt.
+- No default admin credentials, no email OTP, no patient readings in admin logs.
+
+Installation:
+1. Back up your existing project including users.sqlite3 and local_uploads.
+2. Stop Flask. Copy the updated project files over your existing folder.
+3. Keep your existing users.sqlite3 and local_uploads (they are NOT in this update ZIP).
+4. Run python app.py and test. The database automatically adds the admin flag and audit table.
+5. Follow ADMIN_SETUP.txt for admin access.
+
+This is a local academic prototype, not a production-ready medical application.
+
+Patient record design (after PranaChain open-hours feedback, 2026-11-22). Full design: DATABASE_DESIGN.md
+
+A. The record belongs to the account. A patient account's record key is set by the account at the first upload and
+   never changes; it is never taken from a document. Patient IDs printed in documents are stored as facts
+   (table patient_identifiers) and shown on the Summary, Profile and Documents pages.
+   Fixes: starting with a phone / fitness export (no ID) no longer blocks later lab reports.
+B. Accept / reject rules, decided by the back end (healthlens/record_rules.py); nothing for the patient to click:
+   - Rejected: a different name, sex or date of birth than the record, an age that does not fit the date of
+     birth, period data while the record is male, or any Patient ID mismatch (strict identity verification).
+   - Accepted: no ID, a known ID, or the first document. A different ID is rejected.
+   - Impossible single readings (e.g. glucose 9000 mg/dL, future dates) are left out; the rest is kept.
+C. Names: the patient name is read from reports ("Patient name: ...") and from CSV name columns, and compared
+   ignoring capitals, punctuation, word order and middle names ("PATEL, Maya R." = "Maya Patel"). The sample
+   reports use the synthetic name Maya Patel. Profile shows name, sex and date of birth read-only, with the
+   document each came from (no form: a user cannot type details to get someone else's document accepted).
+D. Date of birth is now kept when read from a report (before, it was turned into an age and dropped).
+E. New tables (created automatically in users.sqlite3; older documents are filled in on first visit):
+   patient_identifiers, patient_attributes, observations (one row per measurement, with its source document),
+   measures + measure_categories (catalogue), risk_assessments (score snapshot per set of documents, with the
+   model version). New API: GET /api/patients/<id>/observations.
+F. Deleting a document removes everything it contributed, including a Patient ID no remaining document shows
+   (a wrong first upload cannot lock the record).
+G. Period tracker on its own: recorded cycles mean female when no document states sex (Women's health is assessed).
+H. Readable risk factors: "cycle_sd" / "cycle_long" now read "Cycle-length variation" / "Long cycles (over 35 days)".
+I. README: no longer says HealthLens gives no risk scores (the Summary page does; the chatbot does not).
+Team (admin) accounts keep the previous rule (the Patient ID decides the record) for testing the 900-patient data.
+Tests: tests/test_document_by_document.py; tests that encoded "refuse any other ID" now check the new rules.
+
+Online database removed (2026-11-22). HealthLens stores everything in the local file users.sqlite3.
+Removed: database.py, SHARED_DATABASE_SETUP.txt, tests/test_shared_database.py and the HEALTHLENS_DATABASE_URL
+setting. Also fixed: the list of measures is now checked in the database before observations are saved (it was
+remembered in memory, so an upload refused during the first fill could leave it empty).
+Documents left "waiting for an answer" by the earlier version are turned into stored-only files (nothing from
+them was ever added).
+Tests: python -m pytest -q  ->  242 passed.
+
+
+## HealthLens hardening update (identity, dates and extraction review)
+
+- Patient accounts now reject any document whose printed Patient ID differs from the ID already associated with that record, even when name or DOB appears to match.
+- A document containing multiple distinct Patient IDs is refused before it is stored or analysed.
+- OCR profile parsing recognizes standalone `Name:`, `ID:`, `Sex:` and `DOB:` labels used in image reports.
+- Report-date parsing no longer falls back to DOB; when no measurement date exists, extracted values retain an unknown date instead of being assigned the birth date.
+- Text reports can extract multiple home BP table rows and basic menstrual cycle rows.
+- Individual report summaries include an extraction-review table with all extracted rows; Patient ID is passed to the report summary page.
+- OCR connector dependencies (`pytesseract`, `Pillow`) are included in requirements and the Windows default Tesseract path is checked when PATH is missing.
+- Duplicate file fingerprints and duplicate health rows remain checked.
+
+Existing documents are not automatically reprocessed. For the date/ID parser changes, delete the old document and upload it again to test the new extraction logic.

@@ -43,9 +43,11 @@ WHAT YOU NEED (one time)
                  signal checks; readings, flags and charts then show only that
                  category. DATA SPAN switch: 'Last 3 months' (default) or
                  'Full record'.
-                 Also shows key readings, recent flags and trend charts for the
-                 selected patient (use "Demo patients" / "My uploads"
-                 and the Patient menu at the top right of the page).
+                 Also shows key readings, recent flags (click "Review" on a
+                 flag for the explanation) and trend charts for your uploaded
+                 patient. New accounts start empty: upload a workbook on the
+                 Documents page first. With several uploads, use the Patient
+                 menu at the top right. Your last view reopens at sign-in.
   3. Profile   - your account details plus the patient's details and
                  medical history (conditions and medications).
   4. Documents - upload patient workbooks (.xlsx, or a .zip of .xlsx),
@@ -57,10 +59,12 @@ WHAT YOU NEED (one time)
                  "Do I have diabetes?" gives a safety reply: it never diagnoses.
      In the chat header, a GREEN dot = an LLM is connected; ORANGE =
      offline template answers (open the Ollama app, wait 10 s, refresh).
-     The first LLM answer can take 30-60 s while the model loads.
+     Each answer shows how long it took; the model is pre-loaded when a
+     page opens, so the first answer is faster. Team members see all
+     response times on the System dashboard.
 
 --------------------------------------------------------------
- GOOD DEMO PATIENTS
+ GOOD PATIENTS TO UPLOAD FOR A DEMO (from patient_data.zip)
 --------------------------------------------------------------
   PC0303 - female, PCOS pattern, several signals unusual on one day
   PC0101 - male, clear trends, medication before/after comparison
@@ -75,4 +79,14 @@ WHAT YOU NEED (one time)
   Use another LLM instead of Ollama (Gemini / OpenAI / Claude):
   copy .env.example to .env and follow the comments inside.
 
-  Synthetic data only. Not a medical device. No diagnoses.
+  Provided test data only. Not a medical device. No diagnoses.
+
+UPLOADING DOCUMENTS ONE BY ONE
+  Documents page: upload lab reports (PDF/Word), CSV exports from health devices, or workbooks, one at a
+  time. Try the files in sample_documents/ in order. Details: DOCUMENT_UPLOADS.txt.
+  Images and scanned PDFs can use OCR when Tesseract is installed. Python OCR packages are installed by requirements.txt;
+  Tesseract itself is a separate Windows installation. HealthLens checks the usual Windows install path if PATH is missing.
+
+TRAINED RISK MODEL
+  The risk scores use healthlens/risk_model.json, trained on patient_data.zip. To retrain and re-test it:
+    python train_risk_model.py          (about 2 minutes; writes validation/risk_model_report.md)
