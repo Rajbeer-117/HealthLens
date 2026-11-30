@@ -1,4 +1,4 @@
-﻿*{box-sizing:border-box}body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;color:#28344b;background:#faf8fd}a{color:#873dc5;text-decoration:none}a:hover{text-decoration:underline}h1{margin:0 0 12px}h2{margin-top:0}p{line-height:1.6}.muted{color:#6d788a}.centered{text-align:center}.note{font-size:13px;color:#8590a1}.auth-layout{display:grid;grid-template-columns:1fr 1fr;min-height:100vh}.brand-pane{background:#fff;display:flex;align-items:center;justify-content:center}.brand-center{text-align:center}.brand{font-size:48px;font-weight:800;color:#944acb;letter-spacing:-1px}.brand span{font-weight:500}.brand-icon{font-size:60px}.brand-center p{font-size:20px}.subbrand{color:#8e6ab3}.auth-pane{background:linear-gradient(135deg,#b256d8,#8d40c1);display:flex;align-items:center;justify-content:center;padding:32px}.auth-card{width:min(490px,100%);background:#fff;border-radius:20px;padding:38px;box-shadow:0 18px 45px #4b176633}.auth-card h1,.registration-form h1{text-align:center;color:#512466;font-size:32px}.auth-card label,.registration-form label{display:block;font-weight:600;margin:19px 0 0;font-size:14px}input,select{width:100%;padding:14px;border:1px solid #d8dbe5;border-radius:10px;background:#fff;color:#28344b;font:inherit;margin-top:8px}input:focus,select:focus{outline:2px solid #bd9ade;border-color:#9b50d1}button,.button-link{cursor:pointer;font:inherit}.primary,.button-link{display:block;background:#8f42c5;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:700;text-align:center;box-shadow:0 3px 7px #55237522}.primary{width:100%;margin-top:25px}.primary:hover,.button-link:hover{background:#7831b0;color:#fff;text-decoration:none}.footer-link{margin-top:25px}.alert{padding:12px;border-radius:9px;margin:15px 0}.alert.error{background:#fff0f0;color:#a52727}.alert.success{background:#e9f7ee;color:#19683b}.site-header{background:white;display:flex;align-items:center;justify-content:space-between;padding:18px max(5vw,20px);gap:18px;box-shadow:0 2px 8px #2612390a}.brand.small{font-size:27px}.site-header nav{display:flex;gap:28px;align-items:center}.active-pill{background:#f2e3fb;color:#8540bd;border-radius:30px;padding:9px 16px}.registration-page{min-height:calc(100vh - 82px);display:flex;align-items:center;justify-content:center;padding:35px 20px;background:linear-gradient(135deg,#f4eafb,#fff)}.registration-shell{display:grid;grid-template-columns:40% 60%;width:min(1050px,100%);background:white;border-radius:24px;overflow:hidden;box-shadow:0 16px 40px #4e266033}.purple-info{background:linear-gradient(155deg,#b65ada,#8739bd);color:white;padding:45px 36px;display:flex;flex-direction:column}.purple-info h1{font-size:32px}.purple-info ul{padding:0;list-style:none;line-height:3}.info-bottom{margin-top:auto}.info-bottom a{color:white;font-weight:700}.registration-form{padding:44px}.registration-form h1{color:#9244c7}.dashboard{max-width:1180px;margin:auto;padding:32px 22px}.dashboard-title{display:flex;justify-content:space-between;align-items:end;gap:30px}.eyebrow{font-size:12px;font-weight:700;letter-spacing:1px;color:#9552bd}.patient-select{min-width:180px}.header-right{display:flex;align-items:center;gap:18px}.outline{background:white;color:#873dc5;border:1px solid #ad77d3;border-radius:9px;padding:9px 16px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0}.stat{background:#fff;border:1px solid #ece5f3;border-radius:15px;padding:22px}.stat span{display:block;color:#7c8291;font-size:13px}.stat strong{display:block;color:#642c88;font-size:25px;margin-top:10px}.chart-wrap{height:350px;margin-top:20px}.table-wrap{overflow:auto;max-height:430px;margin-top:18px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;border-bottom:1px solid #e8e4ed;padding:10px;white-space:nowrap}th{background:#f6f0fb;position:sticky;top:0}@media(max-width:800px){.auth-layout{grid-template-columns:1fr}.brand-pane{min-height:180px}.brand{font-size:33px}.brand-center p{margin:4px}.auth-pane{min-height:65vh}.registration-shell{grid-template-columns:1fr}.purple-info{min-height:260px}.site-header nav{display:none}.stats{grid-template-columns:repeat(2,1fr)}.dashboard-title{display:block}.registration-form{padding:25px}.auth-card{padding:25px}}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;color:#28344b;background:#faf8fd}a{color:#873dc5;text-decoration:none}a:hover{text-decoration:underline}h1{margin:0 0 12px}h2{margin-top:0}p{line-height:1.6}.muted{color:#6d788a}.centered{text-align:center}.note{font-size:13px;color:#8590a1}.auth-layout{display:grid;grid-template-columns:1fr 1fr;min-height:100vh}.brand-pane{background:#fff;display:flex;align-items:center;justify-content:center}.brand-center{text-align:center}.brand{font-size:48px;font-weight:800;color:#944acb;letter-spacing:-1px}.brand span{font-weight:500}.brand-icon{font-size:60px}.brand-center p{font-size:20px}.subbrand{color:#8e6ab3}.auth-pane{background:linear-gradient(135deg,#b256d8,#8d40c1);display:flex;align-items:center;justify-content:center;padding:32px}.auth-card{width:min(490px,100%);background:#fff;border-radius:20px;padding:38px;box-shadow:0 18px 45px #4b176633}.auth-card h1,.registration-form h1{text-align:center;color:#512466;font-size:32px}.auth-card label,.registration-form label{display:block;font-weight:600;margin:19px 0 0;font-size:14px}input,select{width:100%;padding:14px;border:1px solid #d8dbe5;border-radius:10px;background:#fff;color:#28344b;font:inherit;margin-top:8px}input:focus,select:focus{outline:2px solid #bd9ade;border-color:#9b50d1}button,.button-link{cursor:pointer;font:inherit}.primary,.button-link{display:block;background:#8f42c5;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:700;text-align:center;box-shadow:0 3px 7px #55237522}.primary{width:100%;margin-top:25px}.primary:hover,.button-link:hover{background:#7831b0;color:#fff;text-decoration:none}.footer-link{margin-top:25px}.alert{padding:12px;border-radius:9px;margin:15px 0}.alert.error{background:#fff0f0;color:#a52727}.alert.success{background:#e9f7ee;color:#19683b}.site-header{background:white;display:flex;align-items:center;justify-content:space-between;padding:18px max(5vw,20px);gap:18px;box-shadow:0 2px 8px #2612390a}.brand.small{font-size:27px}.site-header nav{display:flex;gap:28px;align-items:center}.active-pill{background:#f2e3fb;color:#8540bd;border-radius:30px;padding:9px 16px}.registration-page{min-height:calc(100vh - 82px);display:flex;align-items:center;justify-content:center;padding:35px 20px;background:linear-gradient(135deg,#f4eafb,#fff)}.registration-shell{display:grid;grid-template-columns:40% 60%;width:min(1050px,100%);background:white;border-radius:24px;overflow:hidden;box-shadow:0 16px 40px #4e266033}.purple-info{background:linear-gradient(155deg,#b65ada,#8739bd);color:white;padding:45px 36px;display:flex;flex-direction:column}.purple-info h1{font-size:32px}.purple-info ul{padding:0;list-style:none;line-height:3}.info-bottom{margin-top:auto}.info-bottom a{color:white;font-weight:700}.registration-form{padding:44px}.registration-form h1{color:#9244c7}.dashboard{max-width:1180px;margin:auto;padding:32px 22px}.dashboard-title{display:flex;justify-content:space-between;align-items:end;gap:30px}.eyebrow{font-size:12px;font-weight:700;letter-spacing:1px;color:#9552bd}.patient-select{min-width:180px}.header-right{display:flex;align-items:center;gap:18px}.outline{background:white;color:#873dc5;border:1px solid #ad77d3;border-radius:9px;padding:9px 16px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0}.stat{background:#fff;border:1px solid #ece5f3;border-radius:15px;padding:22px}.stat span{display:block;color:#7c8291;font-size:13px}.stat strong{display:block;color:#642c88;font-size:25px;margin-top:10px}.chart-wrap{height:350px;margin-top:20px}.table-wrap{overflow:auto;max-height:430px;margin-top:18px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;border-bottom:1px solid #e8e4ed;padding:10px;white-space:nowrap}th{background:#f6f0fb;position:sticky;top:0}@media(max-width:800px){.auth-layout{grid-template-columns:1fr}.brand-pane{min-height:180px}.brand{font-size:33px}.brand-center p{margin:4px}.auth-pane{min-height:65vh}.registration-shell{grid-template-columns:1fr}.purple-info{min-height:260px}.site-header nav{display:none}.stats{grid-template-columns:repeat(2,1fr)}.dashboard-title{display:block}.registration-form{padding:25px}.auth-card{padding:25px}}
 .warning-section{background:#fff;border:1px solid #eee5f1;border-radius:16px;padding:24px;margin:22px 0}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:15px}.flag-count{background:#fff0dd;color:#91510a;border-radius:25px;padding:8px 14px;font-size:13px;font-weight:700}.warning-grid,.mini-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:20px 0}.warning-card{border:1px solid #f3d7b1;border-left:5px solid #d58b29;border-radius:13px;background:#fffcf6;padding:18px}.warning-card p{font-size:13px;margin:9px 0}.warning-top{display:flex;gap:9px;align-items:center}.warning-icon{display:inline-grid;place-items:center;background:#c67b1d;color:white;border-radius:50%;width:24px;height:24px;font-weight:bold}.warning-status{margin-left:auto;color:#9b5b12;background:#fff0d7;border-radius:20px;padding:5px 10px;font-size:12px}.warning-reading{font-size:30px;font-weight:750;color:#6d4112;margin:14px 0}.warning-reading small{font-size:15px}.no-flags{padding:18px;background:#edf8f3;border-radius:12px;color:#216b4c}.mini-chart{border:1px solid #eae3f0;border-radius:13px;padding:16px;min-width:0}.mini-chart h4{margin:0 0 12px;font-size:14px}.mini-canvas{height:180px}@media(max-width:700px){.warning-grid,.mini-chart-grid{grid-template-columns:1fr}.section-heading{align-items:flex-start;flex-direction:column}}
 
 .history-timeline{border-left:3px solid #9445c7;margin:1.5rem 0;padding-left:1.5rem}.history-entry{position:relative;padding:1rem 1.2rem;margin-bottom:1rem;background:#fff;border:1px solid #e9e1f1;border-radius:12px;overflow-wrap:anywhere}.history-entry:before{content:"";position:absolute;left:-1.95rem;top:1.3rem;width:.65rem;height:.65rem;border-radius:50%;background:#9445c7}.history-entry p{margin:.6rem 0 0;line-height:1.55}.warning-card{overflow-wrap:anywhere}
@@ -171,51 +171,77 @@ td.wrap{white-space:normal;min-width:240px}
 .details-form p{margin:0 0 4px}
 .details-form .btn{margin-top:8px;justify-self:start}
 
-/* Password validation checklist */
 
-.password-checklist {
-    margin: 12px 0 20px;
-    padding: 16px 18px;
-    background: #f8f5fc;
-    border: 1px solid #e9def4;
-    border-radius: 12px;
-}
+/* User-requested night mode */
+.theme-toggle{border:1px solid #d9c8e6;background:#f8f2fc;color:#642c88;border-radius:22px;padding:8px 12px;font:600 13px inherit;cursor:pointer;white-space:nowrap}
+.theme-toggle:hover{background:#efe2f8}
+.profile-top-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.patient-measure-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.patient-measure{border:1px solid #ece5f3;border-radius:12px;padding:14px;background:#fcfaff;min-width:0}
+.patient-measure p{font-size:13px;margin:8px 0;color:#5b6474;line-height:1.5}
+.patient-measure small{display:block;margin-top:5px}
+.patient-measure-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.patient-measure-value{font-weight:750;color:#642c88;text-align:right;overflow-wrap:anywhere}
+@media(max-width:800px){.profile-top-grid,.patient-measure-list{grid-template-columns:1fr}}
+html[data-theme="dark"] body{background:#11131a;color:#e6e8ef}
+html[data-theme="dark"] .site-header,html[data-theme="dark"] .card,html[data-theme="dark"] .stat,html[data-theme="dark"] .warning-section,html[data-theme="dark"] .category-panel,html[data-theme="dark"] .cat-item,html[data-theme="dark"] .mini-chart,html[data-theme="dark"] .history-entry,html[data-theme="dark"] .drive-box,html[data-theme="dark"] .account-dropdown{background:#1b1f2a;color:#e6e8ef;border-color:#343a49}
+html[data-theme="dark"] .account-trigger,html[data-theme="dark"] .theme-toggle,html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#242a38;color:#e6e8ef;border-color:#41495b}
+html[data-theme="dark"] .account-trigger:hover,html[data-theme="dark"] .account-menu[open] .account-trigger{background:#30374a}
+html[data-theme="dark"] .main-nav a,html[data-theme="dark"] .card a,html[data-theme="dark"] a{color:#c99af0}
+html[data-theme="dark"] .muted,html[data-theme="dark"] .note,html[data-theme="dark"] .patient-measure p,html[data-theme="dark"] .account-info span{color:#aeb6c6}
+html[data-theme="dark"] .patient-measure,html[data-theme="dark"] .review-body,html[data-theme="dark"] .msg-bot,html[data-theme="dark"] .chat-panel,html[data-theme="dark"] .chat-log{background:#222837;color:#e6e8ef;border-color:#3a4355}
+html[data-theme="dark"] .warning-card{background:#29251f;border-color:#655035;color:#f0e5d2}
+html[data-theme="dark"] .warning-reading,html[data-theme="dark"] .patient-measure-value{color:#e5c18b}
+html[data-theme="dark"] .review-btn{background:#49371f;color:#f3d29a;border-color:#70552d}
+html[data-theme="dark"] th{background:#303747;color:#e6e8ef}
+html[data-theme="dark"] td{border-color:#343a49}
+html[data-theme="dark"] .account-logout{background:#34283e;color:#e3c5fa;border-color:#58416a}
+html[data-theme="dark"] .cat-item.active{background:#34283e;border-color:#58416a}
+html[data-theme="dark"] .cat-name,html[data-theme="dark"] .stat strong,html[data-theme="dark"] .risk-score strong{color:#d9b5f4}
+html[data-theme="dark"] .risk-box,html[data-theme="dark"] .risk-box.risk-low,html[data-theme="dark"] .risk-box.risk-moderate,html[data-theme="dark"] .risk-box.risk-high{background:#252b38;border-color:#41495b}
+html[data-theme="dark"] .dropzone{background:#222837;border-color:#58416a}
+html[data-theme="dark"] .file-list li{background:#303747;color:#e6e8ef}
 
-.checklist-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #49325f;
-    margin: 0 0 12px;
-}
+/* Patient-facing clarity and accessible night theme refinements */
+.password-field{display:flex;align-items:stretch;gap:8px}
+.password-field input{flex:1;min-width:0}
+.password-toggle{border:1px solid #d9c8e6;border-radius:9px;background:#f7f0fc;color:#642c88;padding:0 14px;font-weight:650;cursor:pointer}
+.password-rules-title{list-style:none;font-weight:750;margin-top:12px}
+.welcome-tagline{color:#6d6280;text-align:center;line-height:1.55;margin:0 0 22px}
+html[data-theme="dark"] body{background:#101522;color:#edf0fa}
+html[data-theme="dark"] .site-header,html[data-theme="dark"] .card,html[data-theme="dark"] .stat,html[data-theme="dark"] .warning-section,html[data-theme="dark"] .category-panel,html[data-theme="dark"] .cat-item,html[data-theme="dark"] .mini-chart,html[data-theme="dark"] .history-entry,html[data-theme="dark"] .drive-box,html[data-theme="dark"] .account-dropdown{background:#191f32;color:#edf0fa;border-color:#35405b}
+html[data-theme="dark"] .account-trigger,html[data-theme="dark"] .theme-toggle,html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea,html[data-theme="dark"] .password-toggle{background:#252e46;color:#edf0fa;border-color:#465577}
+html[data-theme="dark"] .main-nav a,html[data-theme="dark"] .card a,html[data-theme="dark"] a{color:#d3a9ff}
+html[data-theme="dark"] .muted,html[data-theme="dark"] .note,html[data-theme="dark"] .patient-measure p,html[data-theme="dark"] .account-info span,html[data-theme="dark"] .welcome-tagline{color:#b9c4da}
+html[data-theme="dark"] .patient-measure,html[data-theme="dark"] .review-body,html[data-theme="dark"] .msg-bot,html[data-theme="dark"] .chat-panel,html[data-theme="dark"] .chat-log{background:#222b42;color:#edf0fa;border-color:#465577}
+html[data-theme="dark"] .warning-card{background:#302b26;border-color:#765c3c;color:#fff0d9}
+html[data-theme="dark"] .warning-reading,html[data-theme="dark"] .patient-measure-value{color:#ffd28e}
+html[data-theme="dark"] .review-btn{background:#493923;color:#ffe0a8;border-color:#80623b}
+html[data-theme="dark"] .theme-toggle:hover,html[data-theme="dark"] .password-toggle:hover{background:#354362}
 
-.requirement {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 13px;
-    color: #8b8494;
-    margin-bottom: 9px;
-    transition: color 0.2s ease;
-}
+/* Registration sidebar: clear separation between benefits and password rules */
+.purple-info .benefit-list{list-style:none;padding:0;margin:22px 0 18px;line-height:1.55}
+.purple-info .benefit-list li{position:relative;padding:0 0 0 22px;margin:0 0 12px;font-size:14px}
+.purple-info .benefit-list li:before{content:"✓";position:absolute;left:0;top:0;font-weight:800;color:#fff}
+.purple-info .password-rules{margin:4px 0 22px;padding:16px 18px;border:1px solid rgba(255,255,255,.28);border-radius:13px;background:rgba(68,20,105,.22)}
+.purple-info .password-rules h2{font-size:17px;line-height:1.3;margin:0 0 5px;color:#fff}
+.purple-info .password-rules p{font-size:13px;margin:0 0 9px;color:rgba(255,255,255,.9)}
+.purple-info .password-rules ul{list-style:none;padding:0;margin:0;line-height:1.45}
+.purple-info .password-rules li{position:relative;padding-left:20px;margin:0 0 7px;font-size:13px}
+.purple-info .password-rules li:last-child{margin-bottom:0}
+.purple-info .password-rules li:before{content:"✓";position:absolute;left:0;font-weight:800;color:#d8ffdf}
+@media(max-width:800px){.purple-info{padding:30px 26px}.purple-info .benefit-list{margin:16px 0}.purple-info .password-rules{margin-bottom:18px}}
 
-.requirement:last-child {
-    margin-bottom: 0;
-}
+/* Live password checklist: empty circles become green when each rule is met. */
+.password-checklist li{display:flex;align-items:center;gap:10px;transition:color .15s ease}
+.password-checklist .rule-circle{width:13px;height:13px;flex:0 0 13px;border:1.5px solid rgba(255,255,255,.88);border-radius:50%;display:inline-block;position:relative}
+.password-checklist li.met{color:#e0ffe7}
+.password-checklist li.met .rule-circle{background:#baf3c8;border-color:#baf3c8}
+.password-checklist li.met .rule-circle:after{content:"";position:absolute;inset:3px;border-radius:50%;background:#267342}
+.brand-center .brand-tagline{font-size:16px;line-height:1.55;max-width:390px;margin:18px auto 8px;color:#5f536b}
+.brand-center .brand-slogan{font-size:20px;font-weight:750;margin:6px 0 0;color:#8739bd}
 
-.status-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    font-size: 17px;
-}
-
-.requirement.valid {
-    color: #16803c;
-    font-weight: 500;
-}
-
-.requirement.valid .status-icon {
-    color: #16803c;
-}
-
+/* Password checklist uses circles only; suppress inherited checkmark decorations. */
+.purple-info .password-checklist li:before{content:none!important;display:none!important}
+.purple-info .password-checklist li{padding-left:0!important}
+.purple-info .password-checklist .rule-circle{margin-left:0}

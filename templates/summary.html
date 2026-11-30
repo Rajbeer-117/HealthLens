@@ -8,7 +8,6 @@
     <h1>{{ report.original_name }}</h1>
     <p class="muted">Added {{ report.created_at|localtime('%Y-%m-%d') }} · from this report only · <a href="{{ url_for('summary') }}">Overall summary ({{ reports }} report{{ 's' if reports != 1 else '' }})</a></p>
     {% else %}
-    <p class="eyebrow">SUMMARY</p>
     <h1>Health summary</h1>
     {% if reports %}<p class="muted">All {{ reports }} report{{ 's' if reports != 1 else '' }} combined · <a href="{{ url_for('documents') }}">View each report</a></p>{% endif %}
     {% endif %}
@@ -40,14 +39,26 @@
 <section class="card category-detail" id="category">
   <div class="section-heading"><div><p class="eyebrow">CATEGORY</p><h2>{{ active_cat.name }}</h2></div>
     {% if rk %}<span class="pill risk-{{ (rk.level or 'none')|lower }}">{{ rk.label }}</span>{% endif %}</div>
-  {% if rk and rk.applicable %}
+   {% if rk and rk.applicable %}
   <div class="risk-box risk-{{ (rk.level or 'none')|lower }}">
-    {% if rk.risk_score is not none %}<div class="risk-score"><strong>{{ rk.risk_score }}<small>/100</small></strong><span>risk score</span></div>
-    {% else %}<div class="risk-score"><strong>{{ rk.score }}<small>/{{ rk.out_of }}</small></strong><span>risk factors</span></div>{% endif %}
     <div class="risk-text">
-      <p><strong>{{ rk.label }}</strong> · {{ rk.summary }}</p>
-      {% if rk.factors %}<p class="small"><strong>Risk factors:</strong> {% for f in rk.factors %}{{ f.detail }}{{ '; ' if not loop.last else '' }}{% endfor %}</p>{% endif %}
-      {% if rk.missing_note %}<p class="missing-note" role="note">{{ rk.missing_note }}</p>{% endif %}
+      <p><strong>{{ rk.label }}</strong> · This is an estimate based on the information in your records, not a diagnosis.</p>
+      {% if rk.risk_score is not none %}<p class="risk-score"><strong>{{ rk.risk_score }}<small>/100</small></strong><span>risk score</span></p>{% endif %}
+      <p class="risk-factor-count">{{ rk.score }} of {{ rk.out_of }} risk factors identified.</p>
+      {% if rk.summary %}<p class="risk-summary">{{ rk.summary }}</p>{% endif %}
+      {% set contributors = rk.factors if rk.factors else rk.rule_factors %}
+      {% if contributors %}
+      <p class="risk-contributors"><strong>Risk factors:</strong> {% for factor in contributors %}{{ factor.detail or factor.name }}{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {% endif %}
+      {% if rk.missing_note %}
+      <p class="missing-note" role="note">{{ rk.missing_note }}</p>
+      {% elif rk.missing %}
+      <p class="missing-note" role="note"><strong>Information missing:</strong>
+        {% for item in rk.missing %}{{ item }}{% if not loop.last %}, {% endif %}{% endfor %}.
+        Adding these details may make the estimate more complete.
+      </p>
+      {% endif %}
     </div>
   </div>
   {% endif %}
@@ -58,7 +69,7 @@
   <ul class="checks">
     {% for c in sc.checks %}
     <li class="check-{{c.status}}"><span class="check-icon" aria-hidden="true">{{ '●' if c.status=='signal' else '○' if c.status=='quiet' else '–' }}</span>
-      <div><strong>{{c.signal}}</strong><span>{{c.text}}</span></div></li>
+      <div><strong>{{c.signal}}</strong><span>{{ c.text|replace(" in 1/1 draws", "")|replace(" in 2/2 draws", "")|replace(" in 3/3 draws", "")|replace(" in 4/4 draws", "")|replace(" in 5/5 draws", "") }}</span></div></li>
     {% endfor %}
   </ul>
   <p class="note">● risk factor · ○ normal · – missing</p>
@@ -89,10 +100,10 @@
     <article class="warning-card">
       <div class="warning-top"><span class="warning-icon">!</span><strong>{{flag.metric}}</strong></div>
       <div class="warning-reading">{{flag.value}} <small>{{flag.unit}}</small></div>
-      <p class="warning-ref">Reference: <strong>{{flag.reference}} {{flag.unit}}</strong></p>
+      <p class="small muted">Reference: {{flag.reference}} {{flag.unit}}</p>
       <details class="flag-review">
-        <summary class="review-btn">{{flag.severity}}</summary>
-        <div class="review-body"><p>{{flag.message}}</p><p class="small muted">Recorded {{flag.date}}</p></div>
+        <summary class="review-btn">Review</summary>
+        <div class="review-body"><p>{% if 'blood pressure' in flag.metric|lower or 'systolic' in flag.metric|lower or 'diastolic' in flag.metric|lower %}This reading is outside the usual reference range. One reading alone does not tell the whole story. Check your readings over time and discuss repeated unusual results with your clinician or healthcare professional.{% elif 'glucose' in flag.metric|lower or 'sugar' in flag.metric|lower %}This blood sugar result is outside the reference range shown. Blood sugar can be affected by meals, timing and other factors. Ask your clinician or healthcare professional what it means for you.{% else %}This result is outside the reference range shown in your report. It does not automatically mean you have a health problem. Your clinician or healthcare professional can interpret it with your medical history and other results.{% endif %}</p><p class="small muted">Recorded {{flag.date}} · Usual range: {{flag.reference}} {{flag.unit}}</p></div>
       </details>
     </article>{% endfor %}
   </div>

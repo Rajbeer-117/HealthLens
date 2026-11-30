@@ -9,7 +9,7 @@
 {% include '_chat.html' %}
 {% endblock %}
 {% block scripts %}
-<script type="application/json" id="chatData">{{ {'patient': chat.patient, 'source': chat.source, 'csrf': chat.csrf}|tojson }}</script>
+<script type="application/json" id="chatData">{{ {'patient': chat.patient, 'csrf': chat.csrf}|tojson }}</script>
 {% block page_scripts %}{% endblock %}
 <script src="{{ url_for('static',filename='js/chat.js') }}"></script>
 {% endblock %}

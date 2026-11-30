@@ -1,20 +1,147 @@
 {% extends 'app_base.html' %}
-{% block title %}Admin | HealthLens{% endblock %}
+{% block title %}System dashboard | HealthLens{% endblock %}
 {% block page %}
-<div class="dashboard-title"><div><p class="eyebrow">ADMINISTRATION</p><h1>Admin dashboard</h1><p class="muted">Account activity and system overview. No patient health measurements are shown here.</p></div></div>
-<div class="stats stats-5">
- <div class="stat"><span>Registered users</span><strong>{{stats.users}}</strong></div>
- <div class="stat"><span>Patient workbooks</span><strong>{{stats.patient_workbooks}}</strong></div>
- <div class="stat"><span>Supporting files</span><strong>{{stats.supporting_files}}</strong></div>
- <div class="stat"><span>Audit events</span><strong>{{stats.events}}</strong></div>
-</div>
-<section class="card"><p class="eyebrow">ACTIVITY</p><h2>Audit log</h2><p class="muted small">Recent registrations, sign-ins, uploads and deletions. Times are UTC.</p>
-<div class="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>User</th><th>Action</th><th>Details</th></tr></thead><tbody>
-{% for e in events %}<tr><td>{{e.created_at}}</td><td>{{e.username or 'Guest'}}</td><td>{{e.action}}</td><td>{{e.detail}}</td></tr>{% else %}<tr><td colspan="4">No events recorded yet.</td></tr>{% endfor %}
+<style>
+.sys-section{margin:18px 0}.sys-section>.eyebrow{margin-bottom:8px}.stat small{display:block;margin-top:6px;font-size:12px}
+.stat .small-strong{font-size:16px}.sys-chart{height:260px}
+.team-table td{vertical-align:middle}.team-action{text-align:right;width:1%}.team-table .btn{padding:7px 14px;font-size:13px;white-space:nowrap}
+.role-badge{display:inline-block;border-radius:20px;padding:3px 10px;font-size:12px;font-weight:600}.role-badge.team{background:#e9f7ee;color:#19683b}.role-badge.patient{background:#f2eef7;color:#6d6280}
+.btn.revoke,.btn.revoke:focus{color:#a52727;border-color:#e5b3b3}.btn.revoke:hover{background:#fff0f0}
+.team-dialog{border:0;border-radius:16px;padding:26px;width:min(420px,calc(100vw - 32px));box-shadow:0 18px 45px #4b176633}.team-dialog::backdrop{background:#2a173a66}
+.team-dialog h3{margin:0 0 8px;color:#512466}.team-dialog label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600;margin-top:12px}
+.team-dialog input{margin-top:0}@media(max-width:600px){.team-table .since{display:none}.team-table th,.team-table td{padding:10px 6px}}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+</style>
+<div class="dashboard-title"><div><p class="eyebrow">TEAM ONLY</p><h1>System dashboard</h1>
+<p class="small muted">Data stored in: {{ storage_place }}</p></div></div>
+
+<section class="sys-section">
+  <p class="eyebrow">USERS</p>
+  <div class="stats stats-5">
+    <div class="stat"><span>Registered users</span><strong>{{stats.users}}</strong><small class="muted">{{stats.new_users_7d}} new in the last 7 days</small></div>
+    <div class="stat"><span>Users who have signed in</span><strong>{{stats.signed_in_users}}</strong><small class="muted">{{stats.active_users_7d}} active in the last 7 days</small></div>
+    <div class="stat"><span>Sign-ins</span><strong>{{stats.sign_ins}}</strong><small class="muted">{{stats.sign_ins_7d}} in the last 7 days</small></div>
+    <div class="stat"><span>Failed sign-ins (7 days)</span><strong>{{stats.failed_7d}}</strong><small class="muted">Wrong username or password</small></div>
+    <div class="stat"><span>Team (admin) accounts</span><strong>{{stats.admins}}</strong><small class="muted">Managed under Team access</small></div>
+  </div>
+</section>
+
+<section class="sys-section">
+  <p class="eyebrow">RECORDS</p>
+  <div class="stats stats-5">
+    <div class="stat"><span>Users with analysed records</span><strong>{{stats.users_with_records}}</strong><small class="muted">{{stats.never_uploaded}} have not uploaded yet</small></div>
+    <div class="stat"><span>Patient workbooks</span><strong>{{stats.patient_workbooks}}</strong><small class="muted">Analysed</small></div>
+    <div class="stat"><span>Supporting files</span><strong>{{stats.supporting_files}}</strong><small class="muted">Stored only</small></div>
+    <div class="stat"><span>Storage used</span><strong>{{stats.storage|human_size}}</strong><small class="muted">All uploaded files</small></div>
+    <div class="stat"><span>Logged events</span><strong>{{stats.events}}</strong><small class="muted">Sign-ins, uploads, team changes</small></div>
+  </div>
+</section>
+
+<section class="card">
+  <p class="eyebrow">ACTIVITY</p><h2>Last 14 days</h2>
+  <p class="muted small">Sign-ins, new accounts and upload actions per day (your local time).</p>
+  <div class="chart-wrap sys-chart"><canvas id="activityChart" role="img" aria-label="Bar chart of daily sign-ins, new accounts and uploads over the last 14 days"></canvas></div>
+</section>
+
+<section class="card">
+  <p class="eyebrow">CHATBOT</p><h2>Assistant performance</h2>
+  <p class="muted small">AI model: {{ llm_status.display }}. Times are measured on the server for each answer; no question text is stored.</p>
+  <div class="stats stats-5">
+    <div class="stat"><span>Questions answered</span><strong>{{stats.chat.questions}}</strong><small class="muted">By all users</small></div>
+    <div class="stat"><span>Average response</span><strong>{{stats.chat.avg}}</strong><small class="muted">Median {{stats.chat.median}}</small></div>
+    <div class="stat"><span>90% answered within</span><strong>{{stats.chat.p90}}</strong><small class="muted">Slowest {{stats.chat.slowest}}</small></div>
+    <div class="stat"><span>Average AI answer</span><strong>{{stats.chat.ai_avg}}</strong><small class="muted">Answers written by the AI model</small></div>
+    <div class="stat"><span>Answer types</span><strong class="small-strong">{{stats.chat.modes.llm}} AI · {{stats.chat.modes.data}} record data · {{stats.chat.modes.offline + stats.chat.modes.fallback}} template · {{stats.chat.modes.screened}} safety</strong><small class="muted">Safety = blocked unsafe questions</small></div>
+  </div>
+  <h3 class="mt">Recent answers</h3>
+  <div class="table-wrap"><table><thead><tr><th>Time</th><th>Patient record</th><th>Answer type</th><th>Total</th><th>AI model time</th><th>Attempts</th></tr></thead><tbody>
+  {% for t in chat_times %}<tr><td>{{t.created_at|localtime}}</td><td>{{t.patient}}</td><td>{{ {'llm':'AI','data':'Record data','offline':'Template','fallback':'Template (AI unavailable)','screened':'Safety reply'}.get(t.mode, t.mode) }}</td><td>{{ '%.2f s' % (t.total_ms / 1000) if t.total_ms is not none else '—' }}</td><td>{{ '%.2f s' % (t.llm_ms / 1000) if t.llm_ms else '—' }}</td><td>{{t.attempts or 0}}</td></tr>{% else %}<tr><td colspan="6">No chatbot questions recorded yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+
+<section class="card"><p class="eyebrow">ACCOUNTS</p><h2>Recent users</h2><div class="table-wrap"><table><thead><tr><th>ID</th><th>Username</th><th>Registered</th><th>Last sign-in</th><th>Files</th><th>Role</th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{u.id}}</td><td>{{u.username}}</td><td>{{u.created_at|localtime}}</td><td>{{ u.last_login|localtime if u.last_login else '—' }}</td><td>{{u.files}}</td><td>{{'Team' if u.is_admin else 'Patient'}}</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+<section class="card" id="team-access"><p class="eyebrow">TEAM ACCESS</p><h2>Manage team members</h2>
+<p class="muted small">Grant or revoke access to this dashboard. You will be asked for your password to confirm. Every change is recorded in the activity log, and you cannot revoke your own access.</p>
+{% for category,message in get_flashed_messages(with_categories=true) %}<div class="alert {{category}}" role="status">{{message}}</div>{% endfor %}
+<div class="table-wrap"><table class="team-table"><thead><tr><th>Username</th><th>Role</th><th class="since">Team since</th><th class="team-action">Access</th></tr></thead><tbody>
+{% for a in accounts %}<tr>
+  <td>{{a.username}}</td>
+  <td><span class="role-badge {{ 'team' if a.is_admin else 'patient' }}">{{ 'Team' if a.is_admin else 'Patient' }}</span></td>
+  <td class="since">{{ a.granted_at|localtime('%Y-%m-%d') if a.is_admin else '—' }}</td>
+  <td class="team-action">{% if a.id == me %}<span class="muted small">You</span>
+    {% elif a.is_admin %}<button type="button" class="btn ghost revoke team-btn" data-action="remove" data-user-id="{{a.id}}" data-username="{{a.username}}">Revoke access</button>
+    {% else %}<button type="button" class="btn team-btn" data-action="grant" data-user-id="{{a.id}}" data-username="{{a.username}}">Grant access</button>{% endif %}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+
+<dialog id="teamDialog" class="team-dialog" aria-labelledby="teamDialogTitle">
+  <form method="post" action="{{url_for('admin_team_access')}}">
+    <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action"><input type="hidden" name="user_id">
+    <h3 id="teamDialogTitle">Confirm</h3>
+    <p id="teamDialogText"></p>
+    <label>Your password<input type="password" name="password" required autocomplete="current-password"></label>
+    <div class="dialog-actions"><button type="button" class="btn ghost" id="teamDialogCancel">Cancel</button><button type="submit" class="btn" id="teamDialogConfirm">Confirm</button></div>
+  </form>
+</dialog>
+</section>
+
+<section class="card"><p class="eyebrow">ACTIVITY LOG</p><h2>Events</h2><p class="muted small">Registrations, sign-ins, uploads, deletions and team-access changes. Times are shown in your computer's local time.</p>
+<div class="table-wrap"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th></tr></thead><tbody>
+{% for e in events %}<tr><td>{{e.created_at|localtime}}</td><td>{{e.username or 'Guest'}}</td><td>{{e.action}}</td><td>{{e.detail}}</td></tr>{% else %}<tr><td colspan="4">No events recorded yet.</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="doc-actions" style="margin-top:1rem">{% if page>1 %}<a href="{{url_for('admin_dashboard',page=page-1)}}">← Previous</a>{% endif %}<span>Page {{page}} of {{pages}}</span>{% if page<pages %}<a href="{{url_for('admin_dashboard',page=page+1)}}">Next →</a>{% endif %}</div>
 </section>
-<section class="card"><p class="eyebrow">ACCOUNTS</p><h2>Recent registered users</h2><div class="table-wrap"><table><thead><tr><th>ID</th><th>Username</th><th>Registered (UTC)</th><th>Role</th></tr></thead><tbody>
-{% for u in users %}<tr><td>{{u.id}}</td><td>{{u.username}}</td><td>{{u.created_at[:19]}}</td><td>{{'Admin' if u.is_admin else 'User'}}</td></tr>{% endfor %}
-</tbody></table></div></section>
+<script type="application/json" id="activityData">{{ stats.activity|tojson }}</script>
+{% endblock %}
+{% block page_scripts %}
+<script src="{{ url_for('static',filename='vendor/chart.umd.js') }}"></script>
+<script>
+/* System dashboard (team only): daily activity bar chart. */
+(function () {
+  'use strict';
+  /* Team access: each row's Grant / Revoke button opens a pop-up that asks for the team member's own password. */
+  const dlg = document.getElementById('teamDialog');
+  if (dlg) {
+    const form = dlg.querySelector('form'), text = document.getElementById('teamDialogText');
+    document.querySelectorAll('.team-btn').forEach(btn => btn.addEventListener('click', () => {
+      const grant = btn.dataset.action === 'grant', name = document.createElement('strong');
+      name.textContent = btn.dataset.username;
+      form.elements.action.value = btn.dataset.action;
+      form.elements.user_id.value = btn.dataset.userId;
+      form.elements.password.value = '';
+      document.getElementById('teamDialogTitle').textContent = grant ? 'Grant team access' : 'Revoke team access';
+      text.replaceChildren(grant ? 'Give ' : 'Remove ', name, grant ? ' access to the System dashboard? Enter your password to confirm.'
+                                                                  : "'s access to the System dashboard? Enter your password to confirm.");
+      const confirmBtn = document.getElementById('teamDialogConfirm');
+      confirmBtn.textContent = grant ? 'Grant access' : 'Revoke access';
+      confirmBtn.classList.toggle('revoke', !grant); confirmBtn.classList.toggle('ghost', !grant);
+      dlg.showModal();
+      form.elements.password.focus();
+    }));
+    document.getElementById('teamDialogCancel').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('close', () => { form.elements.password.value = ''; });
+  }
+  const el = document.getElementById('activityData'), canvas = document.getElementById('activityChart');
+  if (!el || !canvas || typeof Chart === 'undefined') return;
+  const d = JSON.parse(el.textContent);
+  new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: d.days,
+      datasets: [
+        { label: 'Sign-ins', data: d.sign_ins, backgroundColor: '#8f3fc4', borderRadius: 4 },
+        { label: 'New accounts', data: d.sign_ups, backgroundColor: '#e0a24a', borderRadius: 4 },
+        { label: 'Uploads', data: d.uploads, backgroundColor: '#3f9a7a', borderRadius: 4 },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom' } },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { grid: { display: false } } },
+    },
+  });
+})();
+</script>
 {% endblock %}

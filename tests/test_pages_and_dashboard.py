@@ -113,7 +113,7 @@ def test_system_dashboard_statistics(env):
     assert (s['users'], s['admins'], s['signed_in_users'], s['users_with_records'], s['never_uploaded']) == (3, 1, 2, 1, 2)
     assert (s['patient_workbooks'], s['supporting_files'], s['failed_7d'], s['sign_ins']) == (1, 1, 1, 2)
     assert s['storage'] == len(workbook_bytes('PC0101')) + len(PDF)
-    assert s['chat']['questions'] == 2 and s['chat']['modes']['screened'] == 1 and s['chat']['modes']['offline'] == 1
+    assert s['chat']['questions'] == 2 and s['chat']['modes']['screened'] == 1 and s['chat']['modes']['data'] == 1
     assert sum(s['activity']['sign_ups']) == 3 and sum(s['activity']['sign_ins']) == 2 and len(s['activity']['days']) == 14
     html = t.get('/admin').get_data(as_text=True)
     assert 'Registered users' in html and 'Users who have signed in' in html and 'id="activityChart"' in html

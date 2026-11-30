@@ -20,16 +20,11 @@
         <aside class="purple-info">
             <h1>Take Control of Your Health Journey</h1>
 
-            <p>
-                HealthLens brings your health information together
-                in one intelligent platform.
-            </p>
 
-            <ul>
-                <li>✓ Track health records and patient timelines</li>
-                <li>✓ Identify health trends & potential risks</li>
-                <li>✓ Understand AI-generated health observations</li>
-                <li>✓ Review medication history and health insights</li>
+            <ul class="benefit-list">
+                <li>Track health records and patient timelines</li>
+                <li>Identify health trends and potential risks</li>
+                <li>Review medication history and health insights</li>
             </ul>
 
             <p class="info-bottom">
@@ -54,14 +49,17 @@
                     {{ message }}
                 </div>
             {% endfor %}
+            <div class="alert error" id="formError" role="alert" hidden></div>
 
-            <form method="post">
+            <form method="post" id="registerForm" novalidate>
 
                 <label>
                     Username
                     <input
                         name="username"
+                        value="{{ form.username or '' }}"
                         placeholder="Choose a username"
+                        autocomplete="username"
                         required
                         minlength="3"
                         maxlength="30"
@@ -73,64 +71,28 @@
                     <input
                         type="email"
                         name="email"
+                        value="{{ form.email or '' }}"
                         placeholder="Enter your email"
+                        autocomplete="email"
                         required
                     >
                 </label>
 
                 
 <label>
-    Password
-    <input
-        type="password"
-        id="password"
-        name="password"
-        placeholder="Create a strong password"
-        minlength="10"
-        maxlength="128"
-        required
-        autocomplete="new-password"
-    >
-</label>
-
-<div class="password-checklist">
-    <p class="checklist-title">Password must contain:</p>
-
-    <div id="length" class="requirement">
-        <span class="status-icon">○</span>
-        At least 10 characters
-    </div>
-
-    <div id="uppercase" class="requirement">
-        <span class="status-icon">○</span>
-        One uppercase letter (A–Z)
-    </div>
-
-    <div id="lowercase" class="requirement">
-        <span class="status-icon">○</span>
-        One lowercase letter (a–z)
-    </div>
-
-    <div id="number" class="requirement">
-        <span class="status-icon">○</span>
-        One number (0–9)
-    </div>
-
-    <div id="special" class="requirement">
-        <span class="status-icon">○</span>
-        One special character (!@#$% etc.)
-    </div>
-</div>
+                    Password
+                    <div class="password-field">
+                      <input type="password" id="password" name="password" placeholder="Create a password" maxlength="128" required autocomplete="new-password">
+                      <button type="button" class="password-toggle" data-toggle-password="password">Show</button>
+                    </div>
+                </label>
 
                 <label>
                     Confirm Password
-                    <input
-                        type="password"
-                        name="confirm"
-                        placeholder="Repeat your password"
-                        required
-                        autocomplete="new-password"
-                    >
+                    <div class="password-field">
+                      <input type="password" id="confirmPassword" name="confirm" placeholder="Repeat your password" required autocomplete="new-password">
+                      <button type="button" class="password-toggle" data-toggle-password="confirmPassword">Show</button>
+                    </div>
                 </label>
 
                 <button class="primary" type="submit">
@@ -143,41 +105,8 @@
     </div>
 </main>
 
+{% endblock %}
 
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-
-    const passwordInput = document.getElementById("password");
-
-    if (!passwordInput) return;
-
-    const requirements = {
-        length: value => value.length >= 10 && value.length <= 128,
-        uppercase: value => /[A-Z]/.test(value),
-        lowercase: value => /[a-z]/.test(value),
-        number: value => /[0-9]/.test(value),
-        special: value => /[^A-Za-z0-9]/.test(value)
-    };
-
-    function validatePassword() {
-        const password = passwordInput.value;
-
-        Object.entries(requirements).forEach(([id, test]) => {
-            const element = document.getElementById(id);
-            const icon = element.querySelector(".status-icon");
-
-            const valid = test(password);
-
-            element.classList.toggle("valid", valid);
-            icon.textContent = valid ? "✓" : "○";
-        });
-    }
-
-    passwordInput.addEventListener("input", validatePassword);
-
-    validatePassword();
-});
-</script>
-
-
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/register.js') }}"></script>
 {% endblock %}

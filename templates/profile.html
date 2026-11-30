@@ -3,14 +3,14 @@
 {% block page %}
 <div class="dashboard-title">
   <div>
-    <p class="eyebrow">PROFILE</p>
     <h1>Profile</h1>
-    <p class="muted">Your account details and the medical record of the selected patient.</p>
   </div>
   {% include '_patient_bar.html' %}
 </div>
 
-<div class="profile-grid">
+{% for category,message in get_flashed_messages(with_categories=true) %}<div class="alert {{category}}">{{message}}</div>{% endfor %}
+
+<div class="profile-grid profile-top-grid">
   <section class="card">
     <p class="eyebrow">ACCOUNT</p>
     <div class="account-head"><span class="account-avatar large" aria-hidden="true">{{ user.username[0]|upper }}</span><div><h2>{{user.username}}</h2><span class="muted small">HealthLens account</span></div></div>
@@ -18,17 +18,17 @@
       <dt>Username</dt><dd>{{user.username}}</dd>
       <dt>Email</dt><dd>{{user.email}}</dd>
       <dt>Member since</dt><dd>{{member_since}}</dd>
-      <dt>Patient source</dt><dd>{{ 'My uploaded patients' if source=='uploaded' else 'Built-in demo patients' }}</dd>
       <dt>Stored documents</dt><dd>{{doc_count}} · <a href="{{url_for('documents')}}">manage</a></dd>
     </dl>
   </section>
 
-  <section class="card">
+
+  <section class="card" id="details">
     <p class="eyebrow">PATIENT DETAILS</p>
-    <h2>{{ selected or 'No patient selected' }}</h2>
+    <h2>{{ ('Patient ID ' ~ patient_ids|join(', ')) if patient_ids else ('Your record' if selected else 'No documents yet') }}</h2>
     {% if fields %}
-    <dl class="kv">{% for k,v in fields %}<dt>{{k}}</dt><dd>{{v}}</dd>{% endfor %}</dl>
-    {% else %}<p class="muted">{{ 'Upload a patient workbook on the Documents page to see details here.' if source=='uploaded' else 'No patient profile found.' }}</p>{% endif %}
+    <dl class="kv">{% for k,v in fields %}<dt>{{k}}</dt><dd>{{v}}{% if field_sources.get(k) %} <span class="muted small">· from {{field_sources.get(k)}}</span>{% endif %}</dd>{% endfor %}</dl>
+    {% else %}<p class="muted">{{ 'No patient profile found.' if selected else 'No documents uploaded yet.' }}</p>{% endif %}
   </section>
 </div>
 
@@ -36,7 +36,6 @@
 <section class="card" id="history">
   <p class="eyebrow">MEDICAL HISTORY</p>
   <h2>Conditions &amp; findings</h2>
-  <p class="muted">Recorded entries from the workbook. HealthLens displays these as recorded; it never creates diagnoses.</p>
   {% if history %}
   <div class="history-timeline">{% for e in history %}
     <article class="history-entry">

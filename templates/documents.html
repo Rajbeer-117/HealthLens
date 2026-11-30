@@ -3,9 +3,7 @@
 {% block page %}
 <div class="dashboard-title">
   <div>
-    <p class="eyebrow">DOCUMENTS</p>
     <h1>Documents</h1>
-    <p class="muted">Upload Excel patient workbooks for analysis. Other supported files are saved separately without analysis.</p>
   </div>
 </div>
 
@@ -16,11 +14,11 @@
   <div class="upload-grid">
     <form id="uploadForm" action="{{url_for('documents_upload')}}" method="post" enctype="multipart/form-data" class="dropzone-wrap">
       <input type="hidden" name="csrf" value="{{chat.csrf}}">
-      <input id="fileInput" class="sr-only" type="file" name="files" multiple accept=".xlsx,.zip,.pdf,.docx,.txt,.csv,.png,.jpg,.jpeg">
+      <input id="fileInput" class="sr-only" type="file" name="files" multiple accept=".xlsx,.xlsm,.zip,.pdf,.docx,.txt,.csv,.png,.jpg,.jpeg">
       <label class="dropzone" id="dropzone" for="fileInput">
         <svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
         <strong>Drag &amp; drop files here, or click to browse</strong>
-        <span>Analyse: Excel (.xlsx) or ZIP of Excel files · Store only: PDF, Word, CSV, TXT, PNG, JPG</span>
+        <span>PDF, Word, CSV, Excel, ZIP, JPEG and PNG</span>
       </label>
       <ul class="file-list" id="fileList" aria-live="polite"></ul>
       <button type="submit" class="btn" id="uploadBtn" disabled>Upload</button>
@@ -29,39 +27,61 @@
     <form class="drive-box" action="{{url_for('documents_drive')}}" method="post">
       <input type="hidden" name="csrf" value="{{chat.csrf}}">
       <h3>Import from Google Drive</h3>
-      <p class="muted small">Paste a share link to an Excel file, a ZIP, or a Google Sheet. The file must be shared as <strong>“Anyone with the link”</strong>. Private files: download them from Drive and upload them here.</p>
+      <p class="muted small">Link must be shared as <strong>“Anyone with the link”</strong>.</p>
       <label for="driveLink" class="small">Share link</label>
       <input id="driveLink" type="url" name="link" placeholder="https://drive.google.com/file/d/…" required>
       <button type="submit" class="btn">Import from Drive</button>
     </form>
   </div>
-  <p class="note">Excel/ZIP: analysed when they contain a Patient Profile and health readings (up to 6 MB per workbook). Other supported files: saved only (up to {{max_doc}} MB each). Use synthetic data only.</p>
+  <p class="note">File size limits: workbooks up to 6 MB; all other files up to {{max_doc}} MB.</p>
 </section>
 
 <section class="card" id="library">
-  <p class="eyebrow">YOUR FILES</p>
-  <h2>Your uploaded files <span class="muted small">({{docs|length}})</span></h2>
-  <p class="muted small">Analysed patient workbooks and stored-only supporting files are listed separately.</p>
-  {% for kind, heading in [('patient','Patient workbooks · analysed'), ('document','Supporting files · stored only')] %}
-  <h3 class="mt">{{heading}}</h3>
-  {% set rows = docs|selectattr('kind','equalto',kind)|list %}
-  {% if rows %}
+  <p class="eyebrow">YOUR DOCUMENTS</p>
+  <h2>Your uploaded documents <span class="muted small">({{docs|length}})</span></h2>
+  {% set analysed = docs|selectattr('kind','equalto','patient')|list %}
+  {% set stored = docs|selectattr('kind','equalto','document')|list %}
+  {% if not docs %}<p class="muted">No documents yet.</p>{% endif %}
+  {% for pid in analysed|map(attribute='patient_id')|unique %}
+  {% set rows = analysed|selectattr('patient_id','equalto',pid)|list %}
+  <div class="record-group">
+    {% set shown = record_ids.get(pid, []) %}
+    <div class="record-head"><h3>{% if team %}Record {{pid}}{% else %}Your record{% endif %}{% if shown and not (team and shown == [pid]) %} <span class="muted small">· Patient ID{{'s' if shown|length > 1 else ''}} {{ shown|join(', ') }}</span>{% endif %}</h3><span class="muted small">{{rows|length}} document{{'s' if rows|length != 1 else ''}}</span>
+      <a class="btn small-btn" href="{{url_for('summary', patient=pid)}}">Overall summary</a></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Document</th><th>Found</th><th>Added</th><th>Size</th><th>Actions</th></tr></thead>
+      <tbody>{% for d in rows %}
+        <tr>
+          <td class="doc-name" title="{{d.original_name}}">{{d.original_name}}<br><span class="muted small">{{ {'workbook':'Workbook','table':'Data export','report':'Report','image':'Photo'}.get(d.doc_type, 'Document') }} · {{d.origin}}</span></td>
+          <td class="doc-found">{{ d.note or (d.readings ~ ' readings') }}</td>
+          <td>{{d.created_at|localtime('%Y-%m-%d')}}</td><td>{{d.size|human_size}}</td>
+          <td><div class="doc-actions">
+            <a href="{{url_for('document_summary', doc_id=d.id)}}">View</a>
+            <a href="{{url_for('document_download', doc_id=d.id)}}">Download</a>
+            <form action="{{url_for('document_delete', doc_id=d.id)}}" method="post" data-confirm="Delete {{d.original_name}}? Its values will be removed from your record. This cannot be undone."><input type="hidden" name="csrf" value="{{chat.csrf}}"><button type="submit" class="link-btn danger">Delete</button></form>
+          </div></td>
+        </tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  {% endfor %}
+  {% if stored %}
+  <h3 class="mt">Stored only</h3>
   <div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th>Size</th><th>Source</th><th>Added</th><th>Actions</th></tr></thead>
-    <tbody>{% for d in rows %}
+    <thead><tr><th>Document</th><th>Note</th><th>Added</th><th>Size</th><th>Actions</th></tr></thead>
+    <tbody>{% for d in stored %}
       <tr>
-        <td class="doc-name" title="{{d.original_name}}">{{d.original_name}}</td>
-        <td>{{d.size|human_size}}</td><td>{{d.origin}}</td><td>{{d.created_at[:10]}}</td>
+        <td class="doc-name" title="{{d.original_name}}">{{d.original_name}}<br><span class="muted small">{{d.origin}}</span></td>
+        <td class="doc-found">{{ d.note or 'Stored' }}</td>
+        <td>{{d.created_at|localtime('%Y-%m-%d')}}</td><td>{{d.size|human_size}}</td>
         <td><div class="doc-actions">
-          {% if d.kind=='patient' %}<a href="{{url_for('summary', source='uploaded', patient=d.patient_id)}}">Open summary</a>{% endif %}
           <a href="{{url_for('document_download', doc_id=d.id)}}">Download</a>
           <form action="{{url_for('document_delete', doc_id=d.id)}}" method="post" data-confirm="Delete {{d.original_name}}? This cannot be undone."><input type="hidden" name="csrf" value="{{chat.csrf}}"><button type="submit" class="link-btn danger">Delete</button></form>
         </div></td>
       </tr>{% endfor %}
     </tbody>
   </table></div>
-  {% else %}<p class="muted">No files in this section.</p>{% endif %}
-  {% endfor %}
+  {% endif %}
 </section>
 {% endblock %}
 {% block page_scripts %}<script src="{{ url_for('static',filename='js/documents.js') }}"></script>{% endblock %}
